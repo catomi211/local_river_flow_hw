@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bear River Gage Explorer</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    >
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div>
+          <p class="eyebrow">USGS Water Data</p>
+          <h1>Bear River Gage Explorer</h1>
+        </div>
+        <div class="header-actions">
+          <p class="huc-label">Hydrologic Unit 1601</p>
+          <button id="refresh-button" type="button" class="refresh-button">Refresh gages</button>
+        </div>
+      </header>
+
+      <section class="map-panel" aria-label="Bear River basin map">
+        <div id="map"></div>
+        <div class="runoff-controls" aria-label="Gage display controls">
+          <label class="historical-toggle">
+            <input id="historical-toggle" type="checkbox">
+            Show historical gages
+          </label>
+          <label for="runoff-slider">
+            <span>Spring runoff replay</span>
+            <strong id="runoff-date">Live flow</strong>
+          </label>
+          <input id="runoff-slider" type="range" min="0" max="152" value="0" step="1">
+          <button id="live-flow-button" type="button" class="live-flow-button" hidden>Use live flow</button>
+        </div>
+        <div id="flow-legend" class="flow-legend" aria-label="Flow comparison legend">
+          <strong>Flow compared with date median</strong>
+          <span><i class="legend-swatch below"></i>Well below normal</span>
+          <span><i class="legend-swatch normal"></i>Normal</span>
+          <span><i class="legend-swatch above"></i>Well above normal</span>
+          <span><i class="legend-swatch unknown"></i>Insufficient history</span>
+        </div>
+        <aside id="gage-detail" class="gage-detail" aria-live="polite" hidden>
+          <button id="detail-close" class="detail-close" type="button" aria-label="Close gage details">×</button>
+          <div id="gage-detail-content"></div>
+        </aside>
+        <div id="status" class="status" role="status" aria-live="polite">
+          <span class="status-spinner" aria-hidden="true"></span>
+          <span id="status-text">Loading basin boundary...</span>
+          <button id="status-close" class="status-close" type="button" aria-label="Dismiss message" hidden>×</button>
+        </div>
+      </section>
+    </main>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    ></script>
+    <script src="app.js"></script>
+  </body>
+</html>

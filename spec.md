@@ -1,0 +1,182 @@
+### Bear River Gage Explorer
+
+## Purpose
+Create a browser-based interactive map for students that displays USGS stream gages in the Bear River basin, identified as Hydrologic Unit 1601.
+
+The app should provide a basin-scale map and gage-level information using live USGS data. Users should be able to:
+- Explore gage locations within or associated with the Bear River basin.
+- View gage metadata, the most recent discharge reading, and daily flow for the past year.
+- Distinguish among gages with the following meanings:
+  - **Active gages:** USGS gages that are currently operating or designated active.
+  - **Recently reporting gages:** Active gages with a valid flow reading within the app's recent-reading time window.
+  - **Historical gages:** Gages with archived flow data that are no longer active or do not have a recent flow reading.
+- Interpret current flow by comparing it with the median flow for the same calendar date.
+- Compare the hydrographs of two gages on the same river.
+
+## Inputs
+- The app retrieves the following data from current USGS public data services when the page loads or when the user requests refreshed data:
+  - The Bear River basin boundary for Hydrologic Unit 1601.
+  - The USGS stream-gage inventory, including site name, site number, latitude, longitude, drainage area, status, and available parameters.
+  - The most recent value and timestamp for discharge (USGS parameter code 00060) for each active gage.
+  - A full year of historical daily mean discharge (USGS parameter code 00060) for a selected gage.
+  - The historical daily discharge record needed to calculate the median discharge for each calendar date.
+- Route USGS Water Data API requests through a shared request queue. Limit the app to no more than two simultaneous requests and space request starts by at least 350 milliseconds.
+- When USGS returns HTTP 429 (rate limited) or 503 (temporarily unavailable), honor `Retry-After` when provided; otherwise use exponential backoff. Retry up to four times after the initial attempt, with no more than 60 seconds of automatic retry waiting per request. If the server's requested wait exceeds that budget or retries are exhausted, stop and show an explicit error instead of treating the data as missing.
+- Cache each gage's historical daily series during the current page session so date medians can be derived from one history download per gage. Persist calculated date medians in browser storage for up to seven days, and reuse replay values for the same gage and date during the current session.
+- Debounce runoff-slider changes so rapid movement does not launch a request for every intermediate date. Ignore results from earlier selected dates after the user has selected a newer date.
+- Gage and boundary data must come from live USGS sources; do not use a previously downloaded, manually maintained gage list or the retired waterservices.usgs.gov service.
+- Filter the downloaded gages to those within or associated with the Bear River basin and Hydrologic Unit 1601.
+- Include only gages that report discharge. Gages that report only other measurements or lack discharge data should not appear as streamflow markers.
+- For the recently reporting view, consider a gage recently reporting when it has a valid discharge observation within the app's defined recent-reading time window. The exact cutoff and the way missing, provisional, or stale values are handled should be specified before implementation.
+- Preserve the USGS timestamp and timezone in each flow reading and display it with the gage's USGS page link.
+- A user can select:
+  - A gage to inspect its metadata and most recent flow.
+  - A year or date range for historical daily flow, when such controls are included.
+  - A second gage on the same river for hydrograph comparison.
+- The app should handle unavailable data, service failures, missing coordinates, missing drainage area, and gages without sufficient historical records without showing misleading readings or map markers.
+
+## Calculations
+- Use USGS discharge values with units of cubic feet per second (cfs or ft³/s).
+- For each gage, calculate the median daily mean discharge for the calendar date of interest:
+  - Collect all valid daily mean discharge observations for that gage on the same month and day across the available historical record.
+  - Sort the observations from lowest to highest.
+  - If the record contains an odd number of observations, use the middle value.
+  - If it contains an even number, calculate the arithmetic mean of the two middle values.
+  - Record the number of observations used and the historical period covered.
+- Compare today's most recent discharge with the corresponding date median:
+  - **Well below normal:** current discharge is below 75% of the date median.
+  - **Normal:** current discharge is at least 75% and no more than 125% of the date median.
+  - **Well above normal:** current discharge is above 125% of the date median.
+- Do not calculate or display a date median when there are fewer than 10 valid historical observations for the same month and day or when required USGS observations are missing.
+- Exclude missing, flagged, and invalid daily mean discharge values from median calculations. Retain and clearly identify provisional USGS values separately if they are included.
+- Round displayed discharge and median values to one decimal place in cfs. Retain more precision internally for calculations and comparisons.
+- For a selected gage and one complete year, calculate the mean annual daily discharge as the arithmetic mean of all valid daily mean discharge values within that year: mean annual discharge = sum of valid daily mean discharges / number of valid daily observations`
+- If the year is incomplete or has missing observations, display it as a partial-year estimate and report the number of valid observations and missing days.
+- Convert no units manually for display; use the unit reported by USGS. Confirm and retain cfs if USGS supplies discharge in cubic feet per second.
+- Recalculate date medians and condition categories only after adding or refreshing historical discharge data.
+
+## Outputs
+- An interactive map showing the Bear River basin boundary for Hydrologic Unit 1601.
+- Stream-gage markers for gages in the basin that report discharge.
+- A gage detail view showing:
+  - Gage name and USGS site number
+  - Drainage area
+  - Most recent discharge in cfs
+  - Date and time of the reading
+  - Link to the gage's USGS page
+  - A hydrograph of daily mean discharge for the past year
+
+## Look and feel
+- Use a clean, student-friendly map layout with the Bear River basin boundary clearly visible.
+- Place one colored marker at each USGS gage location that reports discharge.
+- Color markers to show whether today's flow is well below normal, normal, or well above normal. Use red for low, green for normal, and blue for above normal.
+- Include a simple legend explaining the marker colors.
+- By default, show only recently reporting gages and provide an option to display historical gages.
+- Make selected gages visually distinct from unselected gages.
+- Show the gage name, most recent discharge, reading date and time, and a link to the USGS gage page in a clear detail panel.
+- Keep the map and detail panel usable on desktop and mobile screens.
+
+## Previous Features 
+- Toggle between recently reporting and historical gages.
+- Compare the current flow of each gage with the median flow for the same calendar date using the well below normal, normal, and well above normal categories.
+- Use a slider to replay flow conditions across a spring runoff season and update the map as the selected date changes.
+- Select two gages on the same river to compare their hydrographs and observe how a flow event moves downstream.
+- Keep each selected gage visible and labeled when comparing hydrographs.
+
+- My feature: Allow users to mark a selected gage with a star for personalization.
+  - The star option is available from the selected gage's detail panel.
+  - Starred gages remain visually distinct after changing the map display mode or refreshing gage data.
+  - Favorites are stored in the browser so they remain after page refresh.
+  - Clicking the star option again removes the gage from the personalized view.
+
+## New Features 
+- 
+- 
+
+## Build stages
+1. **Project and map foundation**
+   - Set up the web application and map.
+   - Display the Hydrologic Unit 1601 basin boundary.
+   - Create loading and error states.
+
+2. **Live USGS data integration**
+   - Retrieve gage locations and discharge readings from current USGS public data services.
+   - Queue and throttle Water Data requests; honor rate-limit retry instructions and show a clear error when bounded retries are exhausted.
+   - Filter gages to the Bear River basin.
+   - Exclude gages without discharge data or valid coordinates.
+   - Display recently reporting gages and reading timestamps.
+
+3. **Gage detail view**
+   - Make gage markers selectable.
+   - Display gage name, site number, drainage area, most recent discharge, timestamp, and USGS link.
+   - Add a one-year daily mean discharge hydrograph.
+
+4. **Median-flow classifications**
+   - Retrieve historical daily discharge data.
+   - Reuse one historical-series request per gage in a page session and cache computed date medians in browser storage for up to seven days.
+   - Calculate median flow by calendar date.
+   - Apply the below-normal, normal, and above-normal categories.
+   - Add the marker legend and missing-data handling.
+
+5. **Historical and runoff features**
+   - Add the recently reporting/historical gage toggle.
+   - Add the spring runoff date slider.
+   - Update map conditions for the selected date.
+   - Add a "Use live flow" control to exit replay mode and return to current readings.
+   - Add the star toggle from the gage detail panel and persist starred gage IDs in browser storage.
+
+6. **Gage comparison**
+   - Allow selection of two gages on the same river.
+   - Compare their hydrographs.
+   - Identify each selected gage clearly.
+
+7. **Validation and refinement**
+   - Verify the live gage spot checks.
+   - Compare annual mean results between USGS data, Excel, and the app.
+   - Test missing, stale, provisional, and unavailable data.
+   - Test desktop and mobile layouts.
+
+## Validation
+The following are live USGS spot checks. Values may change as gages report new observations, so record the observation date and time and compare against a matching USGS snapshot.
+
+- **Bear River at Pescadero, ID**
+  - USGS site number: [10068500]
+  - Parameter: Discharge
+  - Unit: cfs
+  - Observation date and time: Nov 27, 2026
+  - Most recent discharge: 55.2
+  - USGS gage page: [https://waterdata.usgs.gov/monitoring-location/USGS-10068500/#period=P7D&dataTypeId=continuous-00060-0&showMedian=true&showFieldMeasurements=true]
+
+- **Bear River At Border, WY**
+  - USGS site number: [10039500]
+  - Parameter: Discharge
+  - Unit: cfs
+  - Observation date and time: Nov 27,2026
+  - Most recent discharge: 0 (Ice affected)
+  - USGS gage page: [https://waterdata.usgs.gov/monitoring-location/USGS-10039500/#period=P7D&dataTypeId=continuous-00060-0&showMedian=true&showFieldMeasurements=true]
+
+- **COM F Logan R AB ST D And Cache HL Can NR Logan, UT**
+  - USGS site number: [10109001]
+  - Parameter: Discharge
+  - Unit: cfs
+  - Observation date and time: Nov 27, 2026
+  - Most recent discharge: 84.7
+  - USGS gage page: [https://waterdata.usgs.gov/monitoring-location/USGS-10109001/#period=P7D&dataTypeId=continuous-00060-0&showMedian=true&showFieldMeasurements=true]
+
+## Final Validation
+- Download a complete year of daily mean discharge for one gage using USGS parameter 00060.
+- Record the gage name, USGS site number, calendar year, and USGS data source.
+- Compute the mean annual flow in Excel using only valid daily observations.
+- Compare the Excel mean with the mean flow shown by the app.
+- Record the Excel mean, app mean, difference, and agreed comparison tolerance.
+- Report any missing observations or partial-year data; do not treat incomplete data as a complete-year result.
+
+## Out of scope
+- The retired waterservices.usgs.gov service will not be used.
+- Gages outside Hydrologic Unit 1601 or the Bear River basin are not part of the primary map view.
+- Gages that do not report discharge will not be shown as streamflow markers.
+- Flood forecasts, flood warnings, alerts, and emergency-response decisions are not included.
+- Weather forecasts, groundwater measurements, water quality measurements, and reservoir operations are not primary features.
+- User accounts, saved dashboards, data uploads, and custom data sources are not included.
+- The app will not replace authoritative USGS information or provide an official hydrologic forecast or warning.
+
