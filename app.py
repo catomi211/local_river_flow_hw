@@ -42,10 +42,16 @@ class BearRiverApp(tk.Tk):
         self._map_layers: list[Any] = []
         self._map_markers: dict[str, Any] = {}
         self._gages_by_site_number: dict[str, GageReading] = {}
+        self._all_gages_by_site_number: dict[str, GageReading] = {}
+        self._recent_site_numbers: set[str] = set()
         self._selected_site_number: str | None = None
         self._daily_cache: dict[str, tuple[DailyMean, ...]] = {}
         self._median_cache: dict[str, tuple[float | None, int, str]] = {}
         self._daily_requests: set[str] = set()
+        self._favorites: set[str] = set()
+        self._show_historical = False
+        self._replay_date: date | None = None
+        self._replay_after_id: str | None = None
         self._selected_gage_url: str | None = None
         self._request_queue = USGSRequestQueue()
         self._data_service = USGSDataService(self._request_queue)
@@ -56,6 +62,7 @@ class BearRiverApp(tk.Tk):
         self._init_median_cache()
 
         self._build_ui()
+        self._load_favorites()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(100, self._poll_events)
         self.after(150, self.refresh)
@@ -77,6 +84,16 @@ class BearRiverApp(tk.Tk):
             toolbar, text="Refresh gages", command=self.refresh
         )
         self._refresh_button.grid(row=0, column=1, padx=(12, 0), sticky="e")
+        self._history_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toolbar, text="Show historical gages", variable=self._history_var,
+                        command=self._toggle_historical).grid(row=0, column=2, padx=10)
+        ttk.Button(toolbar, text="Use live flow", command=self._use_live_flow).grid(row=0, column=3)
+        ttk.Label(toolbar, text="Spring runoff date").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self._replay_slider = ttk.Scale(toolbar, from_=0, to=121, orient=tk.HORIZONTAL,
+                                         command=self._on_replay_change)
+        self._replay_slider.grid(row=1, column=1, columnspan=3, sticky="ew", pady=(8, 0))
+        self._replay_label = tk.StringVar(value="Live flow")
+        ttk.Label(toolbar, textvariable=self._replay_label).grid(row=1, column=4, padx=8)
 
         content = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
         content.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 8))
@@ -99,9 +116,7 @@ class BearRiverApp(tk.Tk):
         ).grid(row=2, column=0, sticky="w", pady=(3, 0))
 
         right_panel = ttk.Panedwindow(content, orient=tk.VERTICAL)
-        gage_frame = ttk.LabelFrame(
-            right_panel, text="Recently reporting gages (last 7 days)", padding=8
-        )
+        gage_frame = ttk.LabelFrame(right_panel, text="Gages", padding=8)
         gage_frame.rowconfigure(0, weight=1)
         gage_frame.columnconfigure(0, weight=1)
         columns = ("site", "discharge", "time", "quality")
@@ -159,6 +174,8 @@ class BearRiverApp(tk.Tk):
         ttk.Label(details_frame, textvariable=self._detail_median, wraplength=480).grid(
             row=2, column=1, sticky="w", padx=(12, 0), pady=(4, 0)
         )
+        self._favorite_button = ttk.Button(details_frame, text="☆ Favorite", command=self._toggle_favorite)
+        self._favorite_button.grid(row=3, column=1, sticky="e")
         self._gage_link = ttk.Label(
             details_frame,
             text="Open USGS gage page",
@@ -281,6 +298,9 @@ class BearRiverApp(tk.Tk):
                 new_layers.append(marker)
                 new_markers[gage.site_number] = marker
 
+            self._recent_site_numbers = {gage.site_number for gage in data.gages}
+            all_gages = data.historical_gages or data.gages
+            self._all_gages_by_site_number = {gage.site_number: gage for gage in all_gages}
             self._replace_gage_rows(data.gages)
         except Exception:
             _delete_layers(new_layers)
@@ -311,19 +331,20 @@ class BearRiverApp(tk.Tk):
             )
 
     def _replace_gage_rows(self, gages: tuple[GageReading, ...]) -> None:
-        self._gages_by_site_number = {
-            gage.site_number: gage for gage in gages
-        }
+        if not self._all_gages_by_site_number:
+            self._all_gages_by_site_number = {gage.site_number: gage for gage in gages}
+        self._gages_by_site_number = dict(self._all_gages_by_site_number)
         for item in self._gage_table.get_children():
             self._gage_table.delete(item)
-        for gage in gages:
+        shown_gages = list(self._all_gages_by_site_number.values()) if self._show_historical else [g for g in self._all_gages_by_site_number.values() if g.site_number in self._recent_site_numbers or g.site_number in self._favorites]
+        for gage in shown_gages:
             tags = ("provisional",) if gage.approval_status.casefold() == "provisional" else ()
             self._gage_table.insert(
                 "",
                 tk.END,
                 iid=gage.site_number,
                 values=(
-                    f"{gage.name} ({gage.site_number})",
+                    f"{'★ ' if gage.site_number in self._favorites else ''}{gage.name} ({gage.site_number})",
                     f"{gage.value:.1f} {gage.unit}",
                     format_timestamp(gage.observed_at),
                     gage.quality_label,
@@ -347,6 +368,7 @@ class BearRiverApp(tk.Tk):
         self._gage_table.see(site_number)
         self._update_marker_selection()
         self._render_gage_metadata(gage)
+        self._favorite_button.configure(text="★ Favorite" if site_number in self._favorites else "☆ Favorite")
 
         if site_number in self._daily_cache:
             self._render_daily_history(gage, self._daily_cache[site_number])
@@ -392,7 +414,7 @@ class BearRiverApp(tk.Tk):
             logging.warning("Could not initialize median cache: %s", error)
 
     def _update_median_display(self, gage: GageReading, records: tuple[DailyMean, ...]) -> None:
-        day = gage.observed_at.date()
+        day = self._replay_date or gage.observed_at.date()
         median = None
         count = 0
         period = ""
@@ -421,10 +443,13 @@ class BearRiverApp(tk.Tk):
                     db.execute("INSERT OR REPLACE INTO date_medians VALUES (?, ?, ?, ?, ?, ?)", (gage.site_number, day.isoformat(), median, count, period, datetime.now(timezone.utc).isoformat()))
             except sqlite3.Error as error:
                 logging.warning("Could not save date median cache: %s", error)
-        category = ("Well below normal" if gage.value < median * .75 else "Well above normal" if gage.value > median * 1.25 else "Normal") if median > 0 else "Unavailable (zero median)"
+        value = gage.value
+        if self._replay_date is not None:
+            value = next((record.value for record in records if record.observed_on == day), math.nan)
+        category = ("Well below normal" if value < median * .75 else "Well above normal" if value > median * 1.25 else "Normal") if median > 0 and math.isfinite(value) else "Unavailable (zero median or missing flow)"
         self._detail_median.set(f"Date median ({period}): {median:.1f} {gage.unit}; n={count}; {category}")
         marker = self._map_markers.get(gage.site_number)
-        if marker and median > 0:
+        if marker and median > 0 and math.isfinite(value):
             color = {"Well below normal": ("#c83c3c", "#7e2020"), "Normal": ("#319447", "#1c5d2a"), "Well above normal": ("#2878c8", "#164b73")}[category]
             replacement = self._map.set_marker(
                 gage.latitude, gage.longitude,
@@ -436,9 +461,84 @@ class BearRiverApp(tk.Tk):
             self._map_layers = [replacement if layer is marker else layer for layer in self._map_layers]
             marker.delete()
 
+    def _load_favorites(self) -> None:
+        try:
+            with sqlite3.connect(self._cache_path) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS favorites (site TEXT PRIMARY KEY)")
+                self._favorites = {row[0] for row in db.execute("SELECT site FROM favorites")}
+        except sqlite3.Error as error:
+            logging.warning("Could not load local favorites: %s", error)
+
+    def _toggle_favorite(self) -> None:
+        site = self._selected_site_number
+        if not site:
+            return
+        try:
+            with sqlite3.connect(self._cache_path) as db:
+                if site in self._favorites:
+                    db.execute("DELETE FROM favorites WHERE site=?", (site,))
+                    self._favorites.remove(site)
+                else:
+                    db.execute("INSERT OR IGNORE INTO favorites VALUES (?)", (site,))
+                    self._favorites.add(site)
+        except sqlite3.Error as error:
+            self._status.set(f"Could not save favorite locally: {error}")
+            return
+        self._favorite_button.configure(text="★ Favorite" if site in self._favorites else "☆ Favorite")
+        self._replace_gage_rows(tuple(self._gages_by_site_number.values()))
+
+    def _toggle_historical(self) -> None:
+        self._show_historical = self._history_var.get()
+        self._replace_gage_rows(tuple(self._gages_by_site_number.values()))
+        visible = {g.site_number for g in self._all_gages_by_site_number.values()
+                   if self._show_historical or g.site_number in self._recent_site_numbers or g.site_number in self._favorites}
+        for site in list(self._map_markers):
+            if site not in visible:
+                marker = self._map_markers.pop(site)
+                self._map_layers = [layer for layer in self._map_layers if layer is not marker]
+                marker.delete()
+        for site in visible - self._map_markers.keys():
+            gage = self._all_gages_by_site_number[site]
+            marker = self._map.set_marker(gage.latitude, gage.longitude, text=site,
+                marker_color_circle="#888888", marker_color_outside="#555555",
+                command=lambda _marker, selected=site: self._select_gage(selected))
+            self._map_markers[site] = marker
+            self._map_layers.append(marker)
+        self._update_marker_selection()
+        self._status.set("Showing all gages with a numeric USGS reading in the available historical inventory." if self._show_historical else "Showing recently reporting gages and favorites.")
+
+    def _on_replay_change(self, value: str) -> None:
+        if self._replay_after_id:
+            self.after_cancel(self._replay_after_id)
+        offset = int(float(value))
+        self._replay_after_id = self.after(200, lambda: self._apply_replay_date(date(date.today().year, 3, 1) + timedelta(days=offset)))
+
+    def _apply_replay_date(self, selected_date: date) -> None:
+        self._replay_after_id = None
+        self._replay_date = selected_date
+        self._replay_label.set(selected_date.isoformat())
+        for site, gage in self._gages_by_site_number.items():
+            records = self._daily_cache.get(site)
+            if records and selected_date.year == date.today().year:
+                self._update_median_display(gage, records)
+        if self._selected_site_number:
+            gage = self._gages_by_site_number.get(self._selected_site_number)
+            if gage:
+                self._update_median_display(gage, self._daily_cache.get(gage.site_number, ()))
+
+    def _use_live_flow(self) -> None:
+        self._replay_date = None
+        self._replay_label.set("Live flow")
+        if self._selected_site_number:
+            gage = self._gages_by_site_number.get(self._selected_site_number)
+            if gage:
+                self._update_median_display(gage, self._daily_cache.get(gage.site_number, ()))
+
     def _update_marker_selection(self) -> None:
         for site_number, marker in self._map_markers.items():
-            prefix = "* " if site_number == self._selected_site_number else ""
+            prefix = ("★ " if site_number in self._favorites else "")
+            if site_number == self._selected_site_number:
+                prefix = "▶ " + prefix
             marker.set_text(f"{prefix}{site_number}")
 
     def _load_daily_history(self, site_number: str) -> None:

@@ -74,6 +74,7 @@ class BasinData:
     gages: tuple[GageReading, ...]
     inventory_count: int
     retrieved_at: datetime
+    historical_gages: tuple[GageReading, ...] = ()
 
 
 def build_request_urls() -> tuple[str, str, str]:
@@ -332,11 +333,18 @@ class USGSDataService:
             now=self._now(),
             recent_window=self._recent_window,
         )
+        historical_gages = build_recent_gages(
+            inventory_features,
+            reading_features,
+            now=self._now(),
+            recent_window=timedelta(days=36500),
+        )
         return BasinData(
             boundary_geometry=boundary_geometry,
             gages=tuple(recent_gages),
             inventory_count=len(inventory_features),
             retrieved_at=self._now(),
+            historical_gages=tuple(historical_gages),
         )
 
     def load_daily_means(self, site_number: str, period: str = "P1Y") -> tuple[DailyMean, ...]:

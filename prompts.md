@@ -99,3 +99,13 @@
 - Asked: "Commit"
 - Changed: Confirmed the Stage 4 commit was the current repository HEAD and recorded this request.
 - Worked: Yes; the request log update is being committed separately.
+
+## Stage 5 implementation
+- Asked: "Implement stage 5 and report on what you did"
+- Changed: Added a recently reporting/historical gage toggle backed by older numeric USGS readings, a debounced spring runoff date slider with live-flow reset, replay-date median/category updates, and a locally persisted favorite toggle with visible favorite markers/list entries.
+- Worked: Python compilation and diff checks passed; automated tests and live USGS replay verification were not run.
+
+## Commit Stage 5
+- Asked: "commit"
+- Changed: Committed the Stage 5 implementation and this prompt log entry.
+- Worked: Yes; commit created successfully.
