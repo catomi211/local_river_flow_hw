@@ -109,3 +109,13 @@
 - Asked: "commit"
 - Changed: Committed the Stage 5 implementation and this prompt log entry.
 - Worked: Yes; commit created successfully.
+
+## Stage 6 implementation
+- Asked: "Implement stage 6"
+- Changed: Added a same-river comparison selector, extracted river/waterbody names from USGS inventory metadata, loaded the comparison gage's daily history asynchronously, and overlaid both one-year hydrographs with gage names and site numbers in the legend.
+- Worked: Python compilation and diff checks passed; automated tests and live comparison verification were not run. If USGS omits waterbody/river metadata, the selector is disabled rather than allowing an unverified pair.
+
+## Commit Stage 6
+- Asked: "Commit"
+- Changed: Committed the Stage 6 implementation and this prompt log entry.
+- Worked: Yes; commit created successfully.

@@ -45,6 +45,7 @@ class BearRiverApp(tk.Tk):
         self._all_gages_by_site_number: dict[str, GageReading] = {}
         self._recent_site_numbers: set[str] = set()
         self._selected_site_number: str | None = None
+        self._comparison_site_number: str | None = None
         self._daily_cache: dict[str, tuple[DailyMean, ...]] = {}
         self._median_cache: dict[str, tuple[float | None, int, str]] = {}
         self._daily_requests: set[str] = set()
@@ -149,7 +150,7 @@ class BearRiverApp(tk.Tk):
 
         details_frame = ttk.LabelFrame(right_panel, text="Gage details", padding=8)
         details_frame.columnconfigure(0, weight=1)
-        details_frame.rowconfigure(4, weight=1)
+        details_frame.rowconfigure(5, weight=1)
         self._detail_name = tk.StringVar(value="Select a gage")
         ttk.Label(
             details_frame,
@@ -176,6 +177,11 @@ class BearRiverApp(tk.Tk):
         )
         self._favorite_button = ttk.Button(details_frame, text="☆ Favorite", command=self._toggle_favorite)
         self._favorite_button.grid(row=3, column=1, sticky="e")
+        ttk.Label(details_frame, text="Compare same-river gage:").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        self._comparison_var = tk.StringVar(value="")
+        self._comparison_picker = ttk.Combobox(details_frame, textvariable=self._comparison_var, state="readonly", width=32)
+        self._comparison_picker.grid(row=4, column=1, sticky="ew", pady=(6, 0))
+        self._comparison_picker.bind("<<ComboboxSelected>>", self._on_comparison_selected)
         self._gage_link = ttk.Label(
             details_frame,
             text="Open USGS gage page",
@@ -186,7 +192,7 @@ class BearRiverApp(tk.Tk):
         self._gage_link.bind("<Button-1>", self._open_selected_gage_page)
 
         chart_frame = ttk.Frame(details_frame)
-        chart_frame.grid(row=4, column=0, sticky="nsew", pady=(4, 0))
+        chart_frame.grid(row=5, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
         chart_frame.rowconfigure(1, weight=1)
         chart_frame.columnconfigure(0, weight=1)
         self._chart_status = tk.StringVar(
@@ -368,6 +374,7 @@ class BearRiverApp(tk.Tk):
         self._gage_table.see(site_number)
         self._update_marker_selection()
         self._render_gage_metadata(gage)
+        self._refresh_comparison_choices(gage)
         self._favorite_button.configure(text="★ Favorite" if site_number in self._favorites else "☆ Favorite")
 
         if site_number in self._daily_cache:
@@ -541,6 +548,36 @@ class BearRiverApp(tk.Tk):
                 prefix = "▶ " + prefix
             marker.set_text(f"{prefix}{site_number}")
 
+    def _refresh_comparison_choices(self, selected: GageReading) -> None:
+        river = (selected.river_name or "").strip().casefold()
+        choices = [g.site_number for g in self._all_gages_by_site_number.values()
+                   if g.site_number != selected.site_number and river
+                   and (g.river_name or "").strip().casefold() == river]
+        self._comparison_picker.configure(values=choices)
+        if self._comparison_site_number not in choices:
+            self._comparison_site_number = None
+            self._comparison_var.set("")
+        else:
+            self._comparison_var.set(self._comparison_site_number)
+        self._comparison_picker.configure(state="readonly" if choices else "disabled")
+
+    def _on_comparison_selected(self, _event: Any = None) -> None:
+        site = self._comparison_var.get()
+        if not site or site not in self._all_gages_by_site_number:
+            return
+        self._comparison_site_number = site
+        if site in self._daily_cache:
+            self._render_selected_hydrographs()
+        elif site not in self._daily_requests:
+            self._daily_requests.add(site)
+            threading.Thread(target=self._load_daily_history, args=(site,),
+                             name=f"usgs-compare-{site}", daemon=True).start()
+
+    def _render_selected_hydrographs(self) -> None:
+        site = self._selected_site_number
+        if site and site in self._daily_cache and site in self._gages_by_site_number:
+            self._render_daily_history(self._gages_by_site_number[site], self._daily_cache[site])
+
     def _load_daily_history(self, site_number: str) -> None:
         try:
             daily_means = self._data_service.load_daily_means(site_number, "P30Y")
@@ -563,6 +600,8 @@ class BearRiverApp(tk.Tk):
             if gage is not None:
                 self._update_median_display(gage, daily_means)
                 self._render_daily_history(gage, daily_means)
+        elif site_number == self._comparison_site_number:
+            self._render_selected_hydrographs()
 
     def _show_daily_history_error(self, site_number: str, message: str) -> None:
         self._daily_requests.discard(site_number)
@@ -607,7 +646,22 @@ class BearRiverApp(tk.Tk):
         if unit == "unit unavailable":
             unit = gage.unit
 
-        self._axes.plot(dates, values, color="#2878b5", linewidth=1.5)
+        self._axes.plot(dates, values, color="#2878b5", linewidth=1.5,
+                        label=f"Selected: {gage.name} ({gage.site_number})")
+        comparison_id = self._comparison_site_number
+        comparison_gage = self._all_gages_by_site_number.get(comparison_id or "")
+        comparison_records = self._daily_cache.get(comparison_id or "", ())
+        if comparison_gage and comparison_id != gage.site_number:
+            comparison_records = tuple(r for r in comparison_records if r.observed_on >= chart_start)
+            compare_values = {r.observed_on: r.value for r in comparison_records}
+            if comparison_records:
+                compare_dates = [comparison_records[0].observed_on + timedelta(days=i)
+                                 for i in range((comparison_records[-1].observed_on-comparison_records[0].observed_on).days + 1)]
+                self._axes.plot(compare_dates, [compare_values.get(day, math.nan) for day in compare_dates],
+                                color="#d47a00", linewidth=1.5,
+                                label=f"Compare: {comparison_gage.name} ({comparison_gage.site_number})")
+            else:
+                self._chart_status.set(f"Waiting for history for {comparison_gage.name} ({comparison_gage.site_number}).")
         provisional = [
             record
             for record in daily_means
@@ -633,8 +687,7 @@ class BearRiverApp(tk.Tk):
                 label="Qualified",
                 zorder=4,
             )
-        if provisional or qualified:
-            self._axes.legend(loc="upper left", fontsize="small")
+        self._axes.legend(loc="upper left", fontsize="small")
 
         locator = mdates.AutoDateLocator(minticks=3, maxticks=6)
         self._axes.xaxis.set_major_locator(locator)

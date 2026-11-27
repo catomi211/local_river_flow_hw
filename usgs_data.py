@@ -48,6 +48,7 @@ class GageReading:
     observed_at: datetime
     approval_status: str
     qualifier: str | None
+    river_name: str | None = None
 
     @property
     def quality_label(self) -> str:
@@ -429,6 +430,7 @@ def build_recent_gages(
                 observed_at=observed_at,
                 approval_status=str(approval_status),
                 qualifier=qualifier,
+                river_name=str(site_properties.get("waterbody_name") or site_properties.get("river_name") or site_properties.get("waterbody") or "").strip() or None,
             )
         )
     return sorted(gages, key=lambda gage: gage.name.casefold())
