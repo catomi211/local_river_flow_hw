@@ -15,19 +15,23 @@ The app should provide a basin-scale map and gage-level information using live U
 
 ## Desktop platform and packaging
 - Run as a local Python desktop application. Use Tkinter/ttk for application windows, controls, status messages, and detail panels; use a native Tkinter-compatible map control for map interaction.
-- Specify the minimum Python version, supported operating systems, required third-party packages, and distribution format before implementation. The map control must be compatible with the supported platforms.
+- Require Python 3.11 or later and target Windows initially. Use `tkintermapview` for the native map control and Shapely to simplify and draw the HUC boundary; declare third-party packages in `requirements.txt`.
+- Launch the application from the project directory with `python app.py`.
+- Specify the distribution format before implementation. The map control must be compatible with the supported platforms.
 - Store persistent application data in a per-user application data directory, not in the project directory or the current working directory.
 - Open USGS gage links in the operating system's default web browser.
 
 ## Inputs
 - The app retrieves the following data from current USGS public data services when the application starts or when the user requests refreshed data:
-  - The Bear River basin boundary for Hydrologic Unit 1601.
-  - The USGS stream-gage inventory, including site name, site number, latitude, longitude, drainage area, status, and available parameters.
-  - The most recent value and timestamp for discharge (USGS parameter code 00060) for each active gage.
+  - The Bear River basin boundary for Hydrologic Unit 1601 from the USGS Watershed Boundary Dataset service.
+  - The USGS stream-gage inventory from the current USGS Water Data OGC API, including site name, site number, latitude, longitude, drainage area, site type, timezone, and HUC. Filter to USGS stream locations whose HUC begins with `1601`.
+  - The latest continuous discharge value and timestamp (parameter code `00060`) for each matching gage, from the current USGS Water Data OGC API.
   - A full year of historical daily mean discharge (USGS parameter code 00060) for a selected gage.
   - The historical daily discharge record needed to calculate the median discharge for each calendar date.
+- Use the USGS Water Data OGC API v1 `monitoring-locations` and `latest-continuous` collections and the USGS Fabric 2025 WBD HUC04 collection for boundary `1601`. Do not use the retired `waterservices.usgs.gov` endpoints.
 - Route USGS Water Data API requests through a shared request queue. Limit the app to no more than two simultaneous requests and space request starts by at least 350 milliseconds.
 - When USGS returns HTTP 429 (rate limited) or 503 (temporarily unavailable), honor `Retry-After` when provided; otherwise use exponential backoff. Retry up to four times after the initial attempt, with no more than 60 seconds of automatic retry waiting per request. If the server's requested wait exceeds that budget or retries are exhausted, stop and show an explicit error instead of treating the data as missing.
+- Read an optional USGS API key from the `USGS_API_KEY` environment variable and send it in the `X-Api-Key` request header. Never hard-code, log, or commit the key. If no key is configured, make normal requests and show explicit rate-limit errors if the service rejects them.
 - Cache each gage's historical daily series in memory for the lifetime of the running application so date medians can be derived from one history download per gage. Persist calculated date medians in a local SQLite database in the per-user application data directory for up to seven days, and reuse replay values for the same gage and date while the application is running. Expired cache entries must not be used.
 - If the local cache cannot be read, report the cache issue and rebuild it from live USGS data; do not present invalid cached values as current.
 - Persist favorite gage IDs in the same local database so favorites remain after the application closes and reopens. Keep this data on the user's computer; do not require an account or cloud synchronization.
@@ -36,7 +40,7 @@ The app should provide a basin-scale map and gage-level information using live U
 - Gage and boundary data must come from live USGS sources; do not use a previously downloaded, manually maintained gage list or the retired waterservices.usgs.gov service.
 - Filter the downloaded gages to those within or associated with the Bear River basin and Hydrologic Unit 1601.
 - Include only gages that report discharge. Gages that report only other measurements or lack discharge data should not appear as streamflow markers.
-- For the recently reporting view, consider a gage recently reporting when it has a valid discharge observation within the app's defined recent-reading time window. The exact cutoff and the way missing, provisional, or stale values are handled should be specified before implementation.
+- Consider a gage recently reporting when it has a numeric discharge observation from the preceding 168 hours (seven days), measured against the current UTC time. Exclude missing or non-numeric observations and observations with future timestamps. Include numeric provisional observations and numeric observations with qualifiers, including zero values, but visibly label their approval status and qualifiers.
 - Preserve the USGS timestamp and timezone in each flow reading and display it with the gage's USGS page link.
 - A user can select:
   - A gage to inspect its metadata and most recent flow.
@@ -69,6 +73,7 @@ The app should provide a basin-scale map and gage-level information using live U
 ## Outputs
 - An interactive map in the main application window showing the Bear River basin boundary for Hydrologic Unit 1601. The native map control must support pan and zoom and provide attribution for any map tiles or map data it displays.
 - Stream-gage markers for gages in the basin that report discharge.
+- A table of recently reporting gages showing name, site number, discharge value and unit, observation timestamp, approval status, and qualifiers.
 - A gage detail panel in the application window showing:
   - Gage name and USGS site number
   - Drainage area
@@ -106,9 +111,13 @@ The app should provide a basin-scale map and gage-level information using live U
    - Set up the Python desktop application with a Tkinter/ttk interface and native Tkinter-compatible map control.
    - Display the Hydrologic Unit 1601 basin boundary.
    - Create loading and error states.
+   - Install dependencies with `python -m pip install -r requirements.txt` and launch the app from the project directory with `python app.py`.
 
 2. **Live USGS data integration**
    - Retrieve gage locations and discharge readings from current USGS public data services.
+   - Query USGS Water Data OGC API v1 monitoring locations and latest continuous discharge; retrieve HUC 1601 boundary geometry from the USGS Fabric WBD service.
+   - Apply the seven-day recent-reading cutoff and display provisional/qualified readings with their labels.
+   - Read an optional API key from `USGS_API_KEY` without exposing it in the UI or logs.
    - Queue and throttle Water Data requests outside the Tkinter event loop; honor rate-limit retry instructions and show a clear error when bounded retries are exhausted.
    - Apply completed request results to the interface on the Tkinter UI thread.
    - Filter gages to the Bear River basin.

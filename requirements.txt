@@ -1,0 +1,2 @@
+tkintermapview>=1.29,<2
+shapely>=2.0,<3

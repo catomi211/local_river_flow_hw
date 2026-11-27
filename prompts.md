@@ -54,3 +54,13 @@
 - Asked: "Commit"
 - Changed: Committed the reviewed spec and prompt-log updates; no index.html or application code changes were included.
 - Worked: Yes.
+
+## Stage 2 implementation
+- Asked: "Please implement stage 2 and make any needed changes"
+- Changed: Added the Tkinter entry point, USGS data loading and request throttling, HUC 1601 boundary and gage display, seven-day recent-reading filtering, provisional/qualifier labels, optional API-key support, and focused unit tests.
+- Worked: Yes; all four unit tests passed, live USGS loading returned the basin boundary and recently reporting gages, and the Tkinter window constructed successfully.
+
+## App launch command
+- Asked: "Also, ensure the app is launched using python app.py. An list this in the spec"
+- Changed: Documented `python app.py` as the launch command in spec.md and added the standard Python entry point in app.py.
+- Worked: Yes; `python app.py` remained active through the launch smoke check.
