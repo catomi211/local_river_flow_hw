@@ -1,17 +1,28 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
-from datetime import datetime, timezone
+import webbrowser
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 import tkinter as tk
 from tkinter import ttk
 
+import matplotlib.dates as mdates
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
 from shapely.geometry import MultiPolygon, Polygon, shape
 from tkintermapview import TkinterMapView
 
-from usgs_data import BasinData, GageReading, USGSDataService, USGSRequestQueue
+from usgs_data import (
+    BasinData,
+    DailyMean,
+    GageReading,
+    USGSDataService,
+    USGSRequestQueue,
+)
 
 
 class BearRiverApp(tk.Tk):
@@ -27,6 +38,12 @@ class BearRiverApp(tk.Tk):
         self._has_loaded_data = False
         self._last_successful_update: datetime | None = None
         self._map_layers: list[Any] = []
+        self._map_markers: dict[str, Any] = {}
+        self._gages_by_site_number: dict[str, GageReading] = {}
+        self._selected_site_number: str | None = None
+        self._daily_cache: dict[str, tuple[DailyMean, ...]] = {}
+        self._daily_requests: set[str] = set()
+        self._selected_gage_url: str | None = None
         self._request_queue = USGSRequestQueue()
         self._data_service = USGSDataService(self._request_queue)
 
@@ -69,33 +86,96 @@ class BearRiverApp(tk.Tk):
             anchor="e",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
+        right_panel = ttk.Panedwindow(content, orient=tk.VERTICAL)
         gage_frame = ttk.LabelFrame(
-            content, text="Recently reporting gages (last 7 days)", padding=8
+            right_panel, text="Recently reporting gages (last 7 days)", padding=8
         )
         gage_frame.rowconfigure(0, weight=1)
         gage_frame.columnconfigure(0, weight=1)
         columns = ("site", "discharge", "time", "quality")
         self._gage_table = ttk.Treeview(
-            gage_frame, columns=columns, show="headings", height=24
+            gage_frame, columns=columns, show="headings", height=10
         )
         self._gage_table.heading("site", text="Gage")
         self._gage_table.heading("discharge", text="Discharge")
         self._gage_table.heading("time", text="Observed (UTC)")
         self._gage_table.heading("quality", text="Data quality")
-        self._gage_table.column("site", width=205, minwidth=150)
-        self._gage_table.column("discharge", width=100, minwidth=90)
-        self._gage_table.column("time", width=180, minwidth=150)
-        self._gage_table.column("quality", width=150, minwidth=120)
+        self._gage_table.column("site", width=180, minwidth=130)
+        self._gage_table.column("discharge", width=95, minwidth=75)
+        self._gage_table.column("time", width=135, minwidth=105)
+        self._gage_table.column("quality", width=120, minwidth=90)
         scrollbar = ttk.Scrollbar(
             gage_frame, orient=tk.VERTICAL, command=self._gage_table.yview
         )
-        self._gage_table.configure(yscrollcommand=scrollbar.set)
+        horizontal_scrollbar = ttk.Scrollbar(
+            gage_frame, orient=tk.HORIZONTAL, command=self._gage_table.xview
+        )
+        self._gage_table.configure(
+            xscrollcommand=horizontal_scrollbar.set,
+            yscrollcommand=scrollbar.set,
+        )
         self._gage_table.grid(row=0, column=0, sticky="nsew")
         scrollbar.grid(row=0, column=1, sticky="ns")
+        horizontal_scrollbar.grid(row=1, column=0, sticky="ew")
         self._gage_table.tag_configure("provisional", foreground="#805500")
+        self._gage_table.bind("<<TreeviewSelect>>", self._on_gage_table_select)
+
+        details_frame = ttk.LabelFrame(right_panel, text="Gage details", padding=8)
+        details_frame.columnconfigure(0, weight=1)
+        details_frame.rowconfigure(4, weight=1)
+        self._detail_name = tk.StringVar(value="Select a gage")
+        ttk.Label(
+            details_frame,
+            textvariable=self._detail_name,
+            font=("TkDefaultFont", 12, "bold"),
+            wraplength=480,
+        ).grid(row=0, column=0, sticky="w")
+        self._detail_metadata = tk.StringVar()
+        ttk.Label(
+            details_frame,
+            textvariable=self._detail_metadata,
+            wraplength=480,
+        ).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self._detail_reading = tk.StringVar()
+        ttk.Label(
+            details_frame,
+            textvariable=self._detail_reading,
+            wraplength=480,
+            justify=tk.LEFT,
+        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self._gage_link = ttk.Label(
+            details_frame,
+            text="Open USGS gage page",
+            foreground="#145a9e",
+            cursor="hand2",
+        )
+        self._gage_link.grid(row=3, column=0, sticky="w", pady=(4, 0))
+        self._gage_link.bind("<Button-1>", self._open_selected_gage_page)
+
+        chart_frame = ttk.Frame(details_frame)
+        chart_frame.grid(row=4, column=0, sticky="nsew", pady=(4, 0))
+        chart_frame.rowconfigure(1, weight=1)
+        chart_frame.columnconfigure(0, weight=1)
+        self._chart_status = tk.StringVar(
+            value="Select a gage to load its daily mean discharge history."
+        )
+        ttk.Label(
+            chart_frame,
+            textvariable=self._chart_status,
+            wraplength=480,
+        ).grid(row=0, column=0, sticky="w")
+        self._figure = Figure(figsize=(5.4, 2.4), dpi=90, constrained_layout=True)
+        self._axes = self._figure.add_subplot(111)
+        self._axes.set_xlabel("Date")
+        self._axes.set_ylabel("Discharge")
+        self._chart = FigureCanvasTkAgg(self._figure, master=chart_frame)
+        self._chart.get_tk_widget().grid(row=1, column=0, sticky="nsew")
+
+        right_panel.add(gage_frame, weight=2)
+        right_panel.add(details_frame, weight=3)
 
         content.add(map_frame, weight=3)
-        content.add(gage_frame, weight=2)
+        content.add(right_panel, weight=2)
 
         self._status = tk.StringVar(value="Starting Bear River data load...")
         ttk.Label(
@@ -135,16 +215,23 @@ class BearRiverApp(tk.Tk):
                 event, payload = self._events.get_nowait()
             except queue.Empty:
                 break
-            self._refreshing = False
-            self._refresh_button.configure(state=tk.NORMAL)
+            if event in ("success", "error"):
+                self._refreshing = False
+                self._refresh_button.configure(state=tk.NORMAL)
             if event == "success":
                 self._apply_data(payload)
-            else:
+            elif event == "error":
                 self._show_refresh_error(str(payload))
+            elif event == "daily_success":
+                self._apply_daily_history(*payload)
+            elif event == "daily_error":
+                self._show_daily_history_error(*payload)
         self.after(100, self._poll_events)
 
     def _apply_data(self, data: BasinData) -> None:
         new_layers: list[Any] = []
+        new_markers: dict[str, Any] = {}
+        selected_site_number = self._selected_site_number
         try:
             boundary = shape(data.boundary_geometry).simplify(
                 0.002, preserve_topology=True
@@ -165,15 +252,18 @@ class BearRiverApp(tk.Tk):
                     )
 
             for gage in data.gages:
-                new_layers.append(
-                    self._map.set_marker(
-                        gage.latitude,
-                        gage.longitude,
-                        text=gage.site_number,
-                        marker_color_circle="#2878b5",
-                        marker_color_outside="#164b73",
-                    )
+                marker = self._map.set_marker(
+                    gage.latitude,
+                    gage.longitude,
+                    text=gage.site_number,
+                    marker_color_circle="#2878b5",
+                    marker_color_outside="#164b73",
+                    command=lambda _marker, site_number=gage.site_number: (
+                        self._select_gage(site_number)
+                    ),
                 )
+                new_layers.append(marker)
+                new_markers[gage.site_number] = marker
 
             self._replace_gage_rows(data.gages)
         except Exception:
@@ -184,8 +274,15 @@ class BearRiverApp(tk.Tk):
 
         _delete_layers(self._map_layers)
         self._map_layers = new_layers
+        self._map_markers = new_markers
         self._has_loaded_data = True
         self._last_successful_update = data.retrieved_at
+        if selected_site_number in self._gages_by_site_number:
+            self._select_gage(selected_site_number)
+        else:
+            self._clear_gage_detail(
+                "Select a gage from the list or map to view its details."
+            )
         if data.gages:
             self._status.set(
                 f"Loaded {len(data.gages)} gages reporting within seven days. "
@@ -198,6 +295,9 @@ class BearRiverApp(tk.Tk):
             )
 
     def _replace_gage_rows(self, gages: tuple[GageReading, ...]) -> None:
+        self._gages_by_site_number = {
+            gage.site_number: gage for gage in gages
+        }
         for item in self._gage_table.get_children():
             self._gage_table.delete(item)
         for gage in gages:
@@ -205,6 +305,7 @@ class BearRiverApp(tk.Tk):
             self._gage_table.insert(
                 "",
                 tk.END,
+                iid=gage.site_number,
                 values=(
                     f"{gage.name} ({gage.site_number})",
                     f"{gage.value:.1f} {gage.unit}",
@@ -213,6 +314,209 @@ class BearRiverApp(tk.Tk):
                 ),
                 tags=tags,
             )
+
+    def _on_gage_table_select(self, _event: Any = None) -> None:
+        selection = self._gage_table.selection()
+        if selection:
+            self._select_gage(selection[0])
+
+    def _select_gage(self, site_number: str) -> None:
+        gage = self._gages_by_site_number.get(site_number)
+        if gage is None:
+            return
+
+        self._selected_site_number = site_number
+        self._gage_table.selection_set(site_number)
+        self._gage_table.focus(site_number)
+        self._gage_table.see(site_number)
+        self._update_marker_selection()
+        self._render_gage_metadata(gage)
+
+        if site_number in self._daily_cache:
+            self._render_daily_history(gage, self._daily_cache[site_number])
+        else:
+            self._chart_status.set("Loading daily mean discharge history...")
+            self._draw_chart_message("Loading daily mean discharge history...")
+            if site_number not in self._daily_requests:
+                self._daily_requests.add(site_number)
+                threading.Thread(
+                    target=self._load_daily_history,
+                    args=(site_number,),
+                    name=f"usgs-daily-{site_number}",
+                    daemon=True,
+                ).start()
+
+    def _render_gage_metadata(self, gage: GageReading) -> None:
+        self._detail_name.set(f"{gage.name} (USGS {gage.site_number})")
+        drainage_area = (
+            f"{gage.drainage_area:,.1f} mi²"
+            if gage.drainage_area is not None
+            else "Not available"
+        )
+        self._detail_metadata.set(f"Drainage area: {drainage_area}")
+        time_zone = gage.time_zone or "not reported"
+        self._detail_reading.set(
+            f"Most recent discharge: {gage.value:.1f} {gage.unit}\n"
+            f"Observed: {format_timestamp(gage.observed_at)} "
+            f"(USGS time zone: {time_zone})\n"
+            f"Data quality: {gage.quality_label}"
+        )
+        self._selected_gage_url = (
+            f"https://waterdata.usgs.gov/monitoring-location/USGS-{gage.site_number}/"
+        )
+
+    def _update_marker_selection(self) -> None:
+        for site_number, marker in self._map_markers.items():
+            prefix = "* " if site_number == self._selected_site_number else ""
+            marker.set_text(f"{prefix}{site_number}")
+
+    def _load_daily_history(self, site_number: str) -> None:
+        try:
+            daily_means = self._data_service.load_daily_means(site_number)
+        except Exception as error:
+            logging.exception(
+                "Failed to load USGS daily mean discharge for site %s",
+                site_number,
+            )
+            self._events.put(("daily_error", (site_number, str(error))))
+        else:
+            self._events.put(("daily_success", (site_number, daily_means)))
+
+    def _apply_daily_history(
+        self, site_number: str, daily_means: tuple[DailyMean, ...]
+    ) -> None:
+        self._daily_requests.discard(site_number)
+        self._daily_cache[site_number] = daily_means
+        if site_number == self._selected_site_number:
+            gage = self._gages_by_site_number.get(site_number)
+            if gage is not None:
+                self._render_daily_history(gage, daily_means)
+
+    def _show_daily_history_error(self, site_number: str, message: str) -> None:
+        self._daily_requests.discard(site_number)
+        if site_number != self._selected_site_number:
+            return
+        self._chart_status.set(f"Could not load daily mean history: {message}")
+        self._draw_chart_message("Daily mean history is unavailable.")
+
+    def _render_daily_history(
+        self, gage: GageReading, daily_means: tuple[DailyMean, ...]
+    ) -> None:
+        self._axes.clear()
+        if not daily_means:
+            self._chart_status.set(
+                "No valid daily mean discharge observations were returned "
+                "for the past year."
+            )
+            self._axes.text(
+                0.5,
+                0.5,
+                "No daily mean data available",
+                ha="center",
+                va="center",
+                transform=self._axes.transAxes,
+            )
+            self._chart.draw_idle()
+            return
+
+        values_by_date = {
+            record.observed_on: record.value for record in daily_means
+        }
+        first_date = daily_means[0].observed_on
+        last_date = daily_means[-1].observed_on
+        dates = [
+            first_date + timedelta(days=offset)
+            for offset in range((last_date - first_date).days + 1)
+        ]
+        values = [values_by_date.get(day, math.nan) for day in dates]
+        unit = daily_means[0].unit
+        if unit == "unit unavailable":
+            unit = gage.unit
+
+        self._axes.plot(dates, values, color="#2878b5", linewidth=1.5)
+        provisional = [
+            record
+            for record in daily_means
+            if record.approval_status.casefold() == "provisional"
+        ]
+        qualified = [record for record in daily_means if record.qualifier]
+        if provisional:
+            self._axes.scatter(
+                [record.observed_on for record in provisional],
+                [record.value for record in provisional],
+                color="#d47a00",
+                s=15,
+                label="Provisional",
+                zorder=3,
+            )
+        if qualified:
+            self._axes.scatter(
+                [record.observed_on for record in qualified],
+                [record.value for record in qualified],
+                color="#7a5195",
+                marker="x",
+                s=18,
+                label="Qualified",
+                zorder=4,
+            )
+        if provisional or qualified:
+            self._axes.legend(loc="upper left", fontsize="small")
+
+        locator = mdates.AutoDateLocator(minticks=3, maxticks=6)
+        self._axes.xaxis.set_major_locator(locator)
+        self._axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+        self._axes.set_title("Daily mean discharge - past year")
+        self._axes.set_xlabel("Date")
+        self._axes.set_ylabel(f"Discharge ({unit})")
+        self._axes.grid(True, alpha=0.25)
+        quality_summary = []
+        if provisional:
+            quality_summary.append(f"{len(provisional)} provisional")
+        if qualified:
+            quality_summary.append(f"{len(qualified)} qualified")
+        quality_text = (
+            f"; {', '.join(quality_summary)}" if quality_summary else ""
+        )
+        self._chart_status.set(
+            f"{len(daily_means)} daily mean observations, "
+            f"{first_date.isoformat()} through {last_date.isoformat()}"
+            f"{quality_text}."
+        )
+        self._chart.draw_idle()
+
+    def _draw_chart_message(self, message: str) -> None:
+        self._axes.clear()
+        self._axes.text(
+            0.5,
+            0.5,
+            message,
+            ha="center",
+            va="center",
+            transform=self._axes.transAxes,
+        )
+        self._chart.draw_idle()
+
+    def _open_selected_gage_page(self, _event: Any = None) -> None:
+        if self._selected_gage_url is None:
+            return
+        try:
+            opened = webbrowser.open(self._selected_gage_url)
+        except Exception:
+            logging.exception("Could not open the USGS gage page")
+            self._status.set("Could not open the USGS gage page.")
+            return
+        if not opened:
+            self._status.set("Could not open the USGS gage page.")
+
+    def _clear_gage_detail(self, message: str) -> None:
+        self._selected_site_number = None
+        self._selected_gage_url = None
+        self._detail_name.set("Select a gage")
+        self._detail_metadata.set("")
+        self._detail_reading.set("")
+        self._chart_status.set(message)
+        self._draw_chart_message(message)
+        self._update_marker_selection()
 
     def _show_refresh_error(self, message: str) -> None:
         if self._has_loaded_data and self._last_successful_update is not None:

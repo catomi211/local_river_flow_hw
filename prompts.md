@@ -64,3 +64,18 @@
 - Asked: "Also, ensure the app is launched using python app.py. An list this in the spec"
 - Changed: Documented `python app.py` as the launch command in spec.md and added the standard Python entry point in app.py.
 - Worked: Yes; `python app.py` remained active through the launch smoke check.
+
+## Stage 3 implementation
+- Asked: "Help me implement stage 3 now."
+- Changed: Added selectable map markers and table rows, a gage detail panel with metadata, latest discharge, timestamp and USGS link, and a TkAgg hydrograph for one year of daily mean data from the USGS `daily` collection. Added asynchronous history loading, per-session caching, stale-selection protection, and focused tests.
+- Worked: Yes; all six unit tests passed, live USGS returned 365 daily observations, and a deterministic Tkinter check verified selection, chart rendering, links, and stale-result handling. A combined live-network/UI smoke check stalled, so those parts were validated separately.
+
+## Commit before Stage 3
+- Asked: "commit first"
+- Changed: Committed the completed Stage 2 implementation before proceeding with Stage 3 as `73e8225` (`Implement Stage 2 USGS integration`).
+- Worked: Yes; the commit was created successfully.
+
+## Commit Stage 3
+- Asked: "commit"
+- Changed: Committed the Stage 3 gage detail view, daily hydrograph, tests, spec updates, and prompt logs.
+- Worked: Yes; the commit includes the implementation and this request record.

@@ -15,7 +15,7 @@ The app should provide a basin-scale map and gage-level information using live U
 
 ## Desktop platform and packaging
 - Run as a local Python desktop application. Use Tkinter/ttk for application windows, controls, status messages, and detail panels; use a native Tkinter-compatible map control for map interaction.
-- Require Python 3.11 or later and target Windows initially. Use `tkintermapview` for the native map control and Shapely to simplify and draw the HUC boundary; declare third-party packages in `requirements.txt`.
+- Require Python 3.11 or later and target Windows initially. Use `tkintermapview` for the native map control, Shapely to simplify and draw the HUC boundary, and Matplotlib's TkAgg backend for hydrographs; declare third-party packages in `requirements.txt`.
 - Launch the application from the project directory with `python app.py`.
 - Specify the distribution format before implementation. The map control must be compatible with the supported platforms.
 - Store persistent application data in a per-user application data directory, not in the project directory or the current working directory.
@@ -26,7 +26,7 @@ The app should provide a basin-scale map and gage-level information using live U
   - The Bear River basin boundary for Hydrologic Unit 1601 from the USGS Watershed Boundary Dataset service.
   - The USGS stream-gage inventory from the current USGS Water Data OGC API, including site name, site number, latitude, longitude, drainage area, site type, timezone, and HUC. Filter to USGS stream locations whose HUC begins with `1601`.
   - The latest continuous discharge value and timestamp (parameter code `00060`) for each matching gage, from the current USGS Water Data OGC API.
-  - A full year of historical daily mean discharge (USGS parameter code 00060) for a selected gage.
+  - A full year of historical daily mean discharge (USGS parameter code `00060`, statistic code `00003`) for a selected gage from the current USGS Water Data OGC API `daily` collection.
   - The historical daily discharge record needed to calculate the median discharge for each calendar date.
 - Use the USGS Water Data OGC API v1 `monitoring-locations` and `latest-continuous` collections and the USGS Fabric 2025 WBD HUC04 collection for boundary `1601`. Do not use the retired `waterservices.usgs.gov` endpoints.
 - Route USGS Water Data API requests through a shared request queue. Limit the app to no more than two simultaneous requests and space request starts by at least 350 milliseconds.
@@ -125,9 +125,11 @@ The app should provide a basin-scale map and gage-level information using live U
    - Display recently reporting gages and reading timestamps.
 
 3. **Gage detail view**
-   - Make gage markers selectable.
+   - Make map markers and gage-table rows selectable and show the selected gage's details.
    - Display gage name, site number, drainage area, most recent discharge, timestamp, and USGS link.
-   - Add a one-year daily mean discharge hydrograph.
+   - Retrieve the selected gage's past-year daily mean discharge from the `daily` collection using parameter `00060`, statistic `00003`, and the `P1Y` time interval.
+   - Add a one-year daily mean discharge hydrograph using Matplotlib's TkAgg backend, showing gaps for missing daily values and identifying provisional or qualified observations.
+   - Run history requests outside Tkinter's event loop and ignore results for a gage that is no longer selected.
 
 4. **Median-flow classifications**
    - Retrieve historical daily discharge data.

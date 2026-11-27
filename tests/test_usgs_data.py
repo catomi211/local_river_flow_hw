@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,8 +7,10 @@ from usgs_data import (
     HUC_PREFIX,
     USGSRateLimitError,
     USGSRequestQueue,
+    build_daily_mean_url,
     build_recent_gages,
     build_request_urls,
+    parse_daily_means,
 )
 
 
@@ -53,6 +55,29 @@ def reading_feature(
             "time": time.isoformat(),
             "value": value,
             "unit_of_measure": "ft3/s",
+            "approval_status": approval_status,
+            "qualifier": qualifier,
+        },
+    }
+
+
+def daily_feature(
+    time: str,
+    value: str,
+    *,
+    parameter_code: str = "00060",
+    statistic_id: str = "00003",
+    approval_status: str = "Approved",
+    qualifier: list[str] | None = None,
+) -> dict:
+    return {
+        "type": "Feature",
+        "properties": {
+            "time": time,
+            "value": value,
+            "parameter_code": parameter_code,
+            "statistic_id": statistic_id,
+            "unit_of_measure": "ft^3/s",
             "approval_status": approval_status,
             "qualifier": qualifier,
         },
@@ -104,6 +129,47 @@ class USGSDataTests(unittest.TestCase):
         self.assertEqual(readings_query["parameter_code"], ["00060"])
         self.assertEqual(readings_query["hydrologic_unit_code"], [HUC_PREFIX])
         self.assertEqual(boundary_query["huc4"], [HUC_PREFIX])
+
+    def test_daily_mean_url_requests_one_year_of_discharge_means(self) -> None:
+        url = build_daily_mean_url("10068500")
+        query = parse_qs(urlsplit(url).query)
+
+        self.assertEqual(urlsplit(url).path, "/ogcapi/v1/collections/daily/items")
+        self.assertEqual(query["monitoring_location_id"], ["USGS-10068500"])
+        self.assertEqual(query["parameter_code"], ["00060"])
+        self.assertEqual(query["statistic_id"], ["00003"])
+        self.assertEqual(query["time"], ["P1Y"])
+        self.assertEqual(
+            parse_qs(urlsplit(build_daily_mean_url("USGS-10068500")).query)[
+                "monitoring_location_id"
+            ],
+            ["USGS-10068500"],
+        )
+
+    def test_daily_mean_parser_filters_bad_values_and_sorts_dates(self) -> None:
+        features = [
+            daily_feature(
+                "2026-03-02",
+                "12.5",
+                approval_status="Provisional",
+                qualifier=["ESTIMATED"],
+            ),
+            daily_feature("2026-03-01", "0"),
+            daily_feature("2026-03-03", "NaN"),
+            daily_feature("2026-03-04", "5", statistic_id="00001"),
+            daily_feature("not-a-date", "4"),
+        ]
+
+        daily_means = parse_daily_means(features)
+
+        self.assertEqual(
+            [record.observed_on for record in daily_means],
+            [date(2026, 3, 1), date(2026, 3, 2)],
+        )
+        self.assertEqual(daily_means[0].value, 0)
+        self.assertEqual(daily_means[1].value, 12.5)
+        self.assertEqual(daily_means[1].approval_status, "Provisional")
+        self.assertEqual(daily_means[1].qualifier, "ESTIMATED")
 
     def test_api_key_is_sent_only_to_water_data_host(self) -> None:
         requests = []

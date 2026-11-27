@@ -7,7 +7,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Mapping
 from urllib.error import HTTPError, URLError
@@ -23,6 +23,8 @@ WBD_ITEMS_URL = (
 HUC_PREFIX = "1601"
 RECENT_WINDOW = timedelta(hours=168)
 PAGE_LIMIT = 10000
+DISCHARGE_PARAMETER_CODE = "00060"
+DAILY_MEAN_STATISTIC_ID = "00003"
 
 
 class USGSServiceError(RuntimeError):
@@ -58,6 +60,15 @@ class GageReading:
 
 
 @dataclass(frozen=True)
+class DailyMean:
+    observed_on: date
+    value: float
+    unit: str
+    approval_status: str
+    qualifier: str | None
+
+
+@dataclass(frozen=True)
 class BasinData:
     boundary_geometry: Mapping[str, Any]
     gages: tuple[GageReading, ...]
@@ -87,6 +98,23 @@ def build_request_urls() -> tuple[str, str, str]:
         f"{urlencode(reading_params)}",
         f"{WBD_ITEMS_URL}?{urlencode(boundary_params)}",
     )
+
+
+def build_daily_mean_url(site_number: str) -> str:
+    site_id = (
+        site_number
+        if site_number.startswith("USGS-")
+        else f"USGS-{site_number}"
+    )
+    params = {
+        "f": "json",
+        "limit": str(PAGE_LIMIT),
+        "monitoring_location_id": site_id,
+        "parameter_code": DISCHARGE_PARAMETER_CODE,
+        "statistic_id": DAILY_MEAN_STATISTIC_ID,
+        "time": "P1Y",
+    }
+    return f"{WATER_DATA_ROOT}/daily/items?{urlencode(params)}"
 
 
 class USGSRequestQueue:
@@ -311,6 +339,12 @@ class USGSDataService:
             retrieved_at=self._now(),
         )
 
+    def load_daily_means(self, site_number: str) -> tuple[DailyMean, ...]:
+        features = self._request_queue.submit_features(
+            build_daily_mean_url(site_number)
+        ).result()
+        return parse_daily_means(features)
+
 
 def build_recent_gages(
     inventory_features: list[dict[str, Any]],
@@ -390,6 +424,35 @@ def build_recent_gages(
             )
         )
     return sorted(gages, key=lambda gage: gage.name.casefold())
+
+
+def parse_daily_means(features: list[dict[str, Any]]) -> tuple[DailyMean, ...]:
+    daily_means: dict[date, DailyMean] = {}
+    for feature in features:
+        properties = feature.get("properties") or {}
+        if (
+            properties.get("parameter_code") != DISCHARGE_PARAMETER_CODE
+            or properties.get("statistic_id") != DAILY_MEAN_STATISTIC_ID
+        ):
+            continue
+        timestamp = properties.get("time")
+        if not isinstance(timestamp, str):
+            continue
+        try:
+            observed_on = date.fromisoformat(timestamp[:10])
+        except ValueError:
+            continue
+        value = _parse_measurement(properties.get("value"))
+        if value is None:
+            continue
+        daily_means[observed_on] = DailyMean(
+            observed_on=observed_on,
+            value=value,
+            unit=properties.get("unit_of_measure") or "unit unavailable",
+            approval_status=str(properties.get("approval_status") or "Unknown"),
+            qualifier=_format_qualifier(properties.get("qualifier")),
+        )
+    return tuple(daily_means[day] for day in sorted(daily_means))
 
 
 def _parse_measurement(value: Any) -> float | None:
