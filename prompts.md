@@ -79,3 +79,18 @@
 - Asked: "commit"
 - Changed: Committed the Stage 3 gage detail view, daily hydrograph, tests, spec updates, and prompt logs.
 - Worked: Yes; the commit includes the implementation and this request record.
+
+## Stage 4 specification
+- Asked: "Please help me pick up the work i started with copilot to finish my local app. Help me create stage 4 in spec.md. Make sure to revwi instructions in AGENTS md and add my prompts to pomtpts.md"
+- Changed: Read AGENTS.md and the project notes. Expanded Stage 4 in spec.md, then the user clarified they wanted implementation rather than a spec expansion; reverted that expansion and proceeded to implement median calculations and display in the application.
+- Worked: The implementation is in progress; see the follow-up entry below for the clarified request and status.
+
+## Stage 4 implementation
+- Asked: "Add to prompts but I dont need spec.md expanded i need it implemented"
+- Changed: Implemented historical daily mean retrieval, per-user SQLite median caching with seven-day expiry, calendar-date medians and categories, a 10-observation minimum, categorized map marker colors and a legend. Kept the chart limited to the past year while using the wider record for medians.
+- Worked: Yes; Python compilation and `git diff --check` passed.
+
+## Finish Stage 4 and commit
+- Asked: "Finsih stage 4 and then commit"
+- Changed: Completed the Stage 4 implementation, checked that the Python files compile and the diff is clean, and committed the app, data-service, and prompt-log changes.
+- Worked: Yes; changes committed as recorded in the final response.

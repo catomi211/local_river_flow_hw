@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import queue
+import sqlite3
 import threading
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
@@ -42,10 +44,16 @@ class BearRiverApp(tk.Tk):
         self._gages_by_site_number: dict[str, GageReading] = {}
         self._selected_site_number: str | None = None
         self._daily_cache: dict[str, tuple[DailyMean, ...]] = {}
+        self._median_cache: dict[str, tuple[float | None, int, str]] = {}
         self._daily_requests: set[str] = set()
         self._selected_gage_url: str | None = None
         self._request_queue = USGSRequestQueue()
         self._data_service = USGSDataService(self._request_queue)
+        self._cache_path = os.path.join(
+            os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+            "BearRiverGageExplorer", "cache.sqlite3"
+        )
+        self._init_median_cache()
 
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -85,6 +93,10 @@ class BearRiverApp(tk.Tk):
             text="Map tiles © OpenStreetMap contributors; basin boundary: USGS WBD",
             anchor="e",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        ttk.Label(
+            map_frame,
+            text="Median flow: red = low; green = normal; blue = high; gray = unavailable",
+        ).grid(row=2, column=0, sticky="w", pady=(3, 0))
 
         right_panel = ttk.Panedwindow(content, orient=tk.VERTICAL)
         gage_frame = ttk.LabelFrame(
@@ -143,6 +155,10 @@ class BearRiverApp(tk.Tk):
             wraplength=480,
             justify=tk.LEFT,
         ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self._detail_median = tk.StringVar(value="Date median: waiting for history")
+        ttk.Label(details_frame, textvariable=self._detail_median, wraplength=480).grid(
+            row=2, column=1, sticky="w", padx=(12, 0), pady=(4, 0)
+        )
         self._gage_link = ttk.Label(
             details_frame,
             text="Open USGS gage page",
@@ -256,8 +272,8 @@ class BearRiverApp(tk.Tk):
                     gage.latitude,
                     gage.longitude,
                     text=gage.site_number,
-                    marker_color_circle="#2878b5",
-                    marker_color_outside="#164b73",
+                    marker_color_circle="#888888",
+                    marker_color_outside="#555555",
                     command=lambda _marker, site_number=gage.site_number: (
                         self._select_gage(site_number)
                     ),
@@ -364,6 +380,61 @@ class BearRiverApp(tk.Tk):
         self._selected_gage_url = (
             f"https://waterdata.usgs.gov/monitoring-location/USGS-{gage.site_number}/"
         )
+        self._update_median_display(gage, self._daily_cache.get(gage.site_number, ()))
+
+    def _init_median_cache(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self._cache_path), exist_ok=True)
+            with sqlite3.connect(self._cache_path) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS date_medians (site TEXT, day TEXT, median REAL, count INTEGER, period TEXT, saved TEXT, PRIMARY KEY(site, day))")
+                db.execute("DELETE FROM date_medians WHERE saved < ?", ((datetime.now(timezone.utc)-timedelta(days=7)).isoformat(),))
+        except sqlite3.Error as error:
+            logging.warning("Could not initialize median cache: %s", error)
+
+    def _update_median_display(self, gage: GageReading, records: tuple[DailyMean, ...]) -> None:
+        day = gage.observed_at.date()
+        median = None
+        count = 0
+        period = ""
+        try:
+            with sqlite3.connect(self._cache_path) as db:
+                row = db.execute("SELECT median, count, period, saved FROM date_medians WHERE site=? AND day=?", (gage.site_number, day.isoformat())).fetchone()
+            if row:
+                saved = datetime.fromisoformat(row[3])
+                if saved.tzinfo and datetime.now(timezone.utc)-saved.astimezone(timezone.utc) <= timedelta(days=7):
+                    median, count, period = float(row[0]), int(row[1]), str(row[2])
+        except (sqlite3.Error, ValueError, TypeError) as error:
+            logging.warning("Could not read median cache; rebuilding from USGS history: %s", error)
+        if median is None:
+            if not records:
+                self._detail_median.set("Date median: loading historical record...")
+                return
+            matching = sorted(r.value for r in records if r.observed_on.month == day.month and r.observed_on.day == day.day)
+            count = len(matching)
+            period = f"{records[0].observed_on} to {records[-1].observed_on}"
+            if count < 10:
+                self._detail_median.set(f"Date median unavailable: fewer than 10 valid observations; n={count}; {period}")
+                return
+            median = matching[count//2] if count % 2 else (matching[count//2-1] + matching[count//2]) / 2
+            try:
+                with sqlite3.connect(self._cache_path) as db:
+                    db.execute("INSERT OR REPLACE INTO date_medians VALUES (?, ?, ?, ?, ?, ?)", (gage.site_number, day.isoformat(), median, count, period, datetime.now(timezone.utc).isoformat()))
+            except sqlite3.Error as error:
+                logging.warning("Could not save date median cache: %s", error)
+        category = ("Well below normal" if gage.value < median * .75 else "Well above normal" if gage.value > median * 1.25 else "Normal") if median > 0 else "Unavailable (zero median)"
+        self._detail_median.set(f"Date median ({period}): {median:.1f} {gage.unit}; n={count}; {category}")
+        marker = self._map_markers.get(gage.site_number)
+        if marker and median > 0:
+            color = {"Well below normal": ("#c83c3c", "#7e2020"), "Normal": ("#319447", "#1c5d2a"), "Well above normal": ("#2878c8", "#164b73")}[category]
+            replacement = self._map.set_marker(
+                gage.latitude, gage.longitude,
+                text=("* " if gage.site_number == self._selected_site_number else "") + gage.site_number,
+                marker_color_circle=color[0], marker_color_outside=color[1],
+                command=lambda _marker, site=gage.site_number: self._select_gage(site),
+            )
+            self._map_markers[gage.site_number] = replacement
+            self._map_layers = [replacement if layer is marker else layer for layer in self._map_layers]
+            marker.delete()
 
     def _update_marker_selection(self) -> None:
         for site_number, marker in self._map_markers.items():
@@ -372,7 +443,7 @@ class BearRiverApp(tk.Tk):
 
     def _load_daily_history(self, site_number: str) -> None:
         try:
-            daily_means = self._data_service.load_daily_means(site_number)
+            daily_means = self._data_service.load_daily_means(site_number, "P30Y")
         except Exception as error:
             logging.exception(
                 "Failed to load USGS daily mean discharge for site %s",
@@ -390,6 +461,7 @@ class BearRiverApp(tk.Tk):
         if site_number == self._selected_site_number:
             gage = self._gages_by_site_number.get(site_number)
             if gage is not None:
+                self._update_median_display(gage, daily_means)
                 self._render_daily_history(gage, daily_means)
 
     def _show_daily_history_error(self, site_number: str, message: str) -> None:
@@ -403,6 +475,8 @@ class BearRiverApp(tk.Tk):
         self, gage: GageReading, daily_means: tuple[DailyMean, ...]
     ) -> None:
         self._axes.clear()
+        chart_start = date.today() - timedelta(days=365)
+        daily_means = tuple(record for record in daily_means if record.observed_on >= chart_start)
         if not daily_means:
             self._chart_status.set(
                 "No valid daily mean discharge observations were returned "

@@ -100,7 +100,7 @@ def build_request_urls() -> tuple[str, str, str]:
     )
 
 
-def build_daily_mean_url(site_number: str) -> str:
+def build_daily_mean_url(site_number: str, period: str = "P1Y") -> str:
     site_id = (
         site_number
         if site_number.startswith("USGS-")
@@ -112,7 +112,7 @@ def build_daily_mean_url(site_number: str) -> str:
         "monitoring_location_id": site_id,
         "parameter_code": DISCHARGE_PARAMETER_CODE,
         "statistic_id": DAILY_MEAN_STATISTIC_ID,
-        "time": "P1Y",
+        "time": period,
     }
     return f"{WATER_DATA_ROOT}/daily/items?{urlencode(params)}"
 
@@ -339,9 +339,9 @@ class USGSDataService:
             retrieved_at=self._now(),
         )
 
-    def load_daily_means(self, site_number: str) -> tuple[DailyMean, ...]:
+    def load_daily_means(self, site_number: str, period: str = "P1Y") -> tuple[DailyMean, ...]:
         features = self._request_queue.submit_features(
-            build_daily_mean_url(site_number)
+            build_daily_mean_url(site_number, period)
         ).result()
         return parse_daily_means(features)
 
