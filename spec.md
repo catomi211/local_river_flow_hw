@@ -1,7 +1,7 @@
 ### Bear River Gage Explorer
 
 ## Purpose
-Create a browser-based interactive map for students that displays USGS stream gages in the Bear River basin, identified as Hydrologic Unit 1601.
+Create a Python desktop application for students that displays USGS stream gages in the Bear River basin, identified as Hydrologic Unit 1601. Use Tkinter/ttk for the desktop interface and a native Tkinter-compatible interactive map control; the application must not require a web browser.
 
 The app should provide a basin-scale map and gage-level information using live USGS data. Users should be able to:
 - Explore gage locations within or associated with the Bear River basin.
@@ -13,8 +13,14 @@ The app should provide a basin-scale map and gage-level information using live U
 - Interpret current flow by comparing it with the median flow for the same calendar date.
 - Compare the hydrographs of two gages on the same river.
 
+## Desktop platform and packaging
+- Run as a local Python desktop application. Use Tkinter/ttk for application windows, controls, status messages, and detail panels; use a native Tkinter-compatible map control for map interaction.
+- Specify the minimum Python version, supported operating systems, required third-party packages, and distribution format before implementation. The map control must be compatible with the supported platforms.
+- Store persistent application data in a per-user application data directory, not in the project directory or the current working directory.
+- Open USGS gage links in the operating system's default web browser.
+
 ## Inputs
-- The app retrieves the following data from current USGS public data services when the page loads or when the user requests refreshed data:
+- The app retrieves the following data from current USGS public data services when the application starts or when the user requests refreshed data:
   - The Bear River basin boundary for Hydrologic Unit 1601.
   - The USGS stream-gage inventory, including site name, site number, latitude, longitude, drainage area, status, and available parameters.
   - The most recent value and timestamp for discharge (USGS parameter code 00060) for each active gage.
@@ -22,8 +28,11 @@ The app should provide a basin-scale map and gage-level information using live U
   - The historical daily discharge record needed to calculate the median discharge for each calendar date.
 - Route USGS Water Data API requests through a shared request queue. Limit the app to no more than two simultaneous requests and space request starts by at least 350 milliseconds.
 - When USGS returns HTTP 429 (rate limited) or 503 (temporarily unavailable), honor `Retry-After` when provided; otherwise use exponential backoff. Retry up to four times after the initial attempt, with no more than 60 seconds of automatic retry waiting per request. If the server's requested wait exceeds that budget or retries are exhausted, stop and show an explicit error instead of treating the data as missing.
-- Cache each gage's historical daily series during the current page session so date medians can be derived from one history download per gage. Persist calculated date medians in browser storage for up to seven days, and reuse replay values for the same gage and date during the current session.
-- Debounce runoff-slider changes so rapid movement does not launch a request for every intermediate date. Ignore results from earlier selected dates after the user has selected a newer date.
+- Cache each gage's historical daily series in memory for the lifetime of the running application so date medians can be derived from one history download per gage. Persist calculated date medians in a local SQLite database in the per-user application data directory for up to seven days, and reuse replay values for the same gage and date while the application is running. Expired cache entries must not be used.
+- If the local cache cannot be read, report the cache issue and rebuild it from live USGS data; do not present invalid cached values as current.
+- Persist favorite gage IDs in the same local database so favorites remain after the application closes and reopens. Keep this data on the user's computer; do not require an account or cloud synchronization.
+- Run network requests and retry waits outside Tkinter's main event loop. Keep the interface responsive while requests are pending, and apply results and status changes on the Tkinter UI thread. Do not access Tkinter widgets from worker threads.
+- Debounce runoff-slider changes so rapid movement does not launch a request for every intermediate date. Ignore results from earlier selected dates after the user has selected a newer date, including results that complete after the application begins closing.
 - Gage and boundary data must come from live USGS sources; do not use a previously downloaded, manually maintained gage list or the retired waterservices.usgs.gov service.
 - Filter the downloaded gages to those within or associated with the Bear River basin and Hydrologic Unit 1601.
 - Include only gages that report discharge. Gages that report only other measurements or lack discharge data should not appear as streamflow markers.
@@ -34,6 +43,8 @@ The app should provide a basin-scale map and gage-level information using live U
   - A year or date range for historical daily flow, when such controls are included.
   - A second gage on the same river for hydrograph comparison.
 - The app should handle unavailable data, service failures, missing coordinates, missing drainage area, and gages without sufficient historical records without showing misleading readings or map markers.
+- Show loading, success, and error status in the application window. A network failure must remain distinguishable from a gage with missing or insufficient data.
+- During a refresh, keep the last successfully loaded map, markers, gage details, and hydrographs visible until replacement data successfully loads. Show that a refresh is in progress without clearing the existing display. If a refresh partially or fully fails, retain the previous data, identify it as stale with its last successful reading/update time, and show the refresh error; never present failed requests as missing gages or as fresh data. On the first load, when no prior data exists, show the normal loading or error state.
 
 ## Calculations
 - Use USGS discharge values with units of cubic feet per second (cfs or ft³/s).
@@ -56,29 +67,30 @@ The app should provide a basin-scale map and gage-level information using live U
 - Recalculate date medians and condition categories only after adding or refreshing historical discharge data.
 
 ## Outputs
-- An interactive map showing the Bear River basin boundary for Hydrologic Unit 1601.
+- An interactive map in the main application window showing the Bear River basin boundary for Hydrologic Unit 1601. The native map control must support pan and zoom and provide attribution for any map tiles or map data it displays.
 - Stream-gage markers for gages in the basin that report discharge.
-- A gage detail view showing:
+- A gage detail panel in the application window showing:
   - Gage name and USGS site number
   - Drainage area
   - Most recent discharge in cfs
   - Date and time of the reading
   - Link to the gage's USGS page
-  - A hydrograph of daily mean discharge for the past year
+  - A hydrograph of daily mean discharge for the past year, rendered with a plotting component compatible with Tkinter
+- Controls for refreshing gage data, showing historical gages, replaying spring runoff dates, returning to live flow, marking a gage as a favorite, and selecting a second gage for comparison.
 
 ## Look and feel
-- Use a clean, student-friendly map layout with the Bear River basin boundary clearly visible.
+- Use a clean, student-friendly, resizable desktop window with the Bear River basin boundary clearly visible.
 - Place one colored marker at each USGS gage location that reports discharge.
-- Color markers to show whether today's flow is well below normal, normal, or well above normal. Use red for low, green for normal, and blue for above normal.
+- Color markers to show whether the flow for the date currently displayed is well below normal, normal, or well above normal. In live mode, use the latest flow and its corresponding date median; in replay mode, use the selected date and its corresponding date median. Use red for low, green for normal, and blue for above normal.
 - Include a simple legend explaining the marker colors.
 - By default, show only recently reporting gages and provide an option to display historical gages.
 - Make selected gages visually distinct from unselected gages.
 - Show the gage name, most recent discharge, reading date and time, and a link to the USGS gage page in a clear detail panel.
-- Keep the map and detail panel usable on desktop and mobile screens.
+- Keep the map, detail panel, controls, and hydrographs usable when the desktop window is resized and at common display scaling settings. Support keyboard navigation and provide clear labels for controls and status messages.
 
-## Previous Features 
+## Additional feature requirements
 - Toggle between recently reporting and historical gages.
-- Compare the current flow of each gage with the median flow for the same calendar date using the well below normal, normal, and well above normal categories.
+- Compare each gage's flow for the date currently displayed with its median flow for that calendar date, using the well below normal, normal, and well above normal categories.
 - Use a slider to replay flow conditions across a spring runoff season and update the map as the selected date changes.
 - Select two gages on the same river to compare their hydrographs and observe how a flow event moves downstream.
 - Keep each selected gage visible and labeled when comparing hydrographs.
@@ -86,22 +98,19 @@ The app should provide a basin-scale map and gage-level information using live U
 - My feature: Allow users to mark a selected gage with a star for personalization.
   - The star option is available from the selected gage's detail panel.
   - Starred gages remain visually distinct after changing the map display mode or refreshing gage data.
-  - Favorites are stored in the browser so they remain after page refresh.
+  - Favorites are stored locally so they remain after the application closes and reopens.
   - Clicking the star option again removes the gage from the personalized view.
-
-## New Features 
-- 
-- 
 
 ## Build stages
 1. **Project and map foundation**
-   - Set up the web application and map.
+   - Set up the Python desktop application with a Tkinter/ttk interface and native Tkinter-compatible map control.
    - Display the Hydrologic Unit 1601 basin boundary.
    - Create loading and error states.
 
 2. **Live USGS data integration**
    - Retrieve gage locations and discharge readings from current USGS public data services.
-   - Queue and throttle Water Data requests; honor rate-limit retry instructions and show a clear error when bounded retries are exhausted.
+   - Queue and throttle Water Data requests outside the Tkinter event loop; honor rate-limit retry instructions and show a clear error when bounded retries are exhausted.
+   - Apply completed request results to the interface on the Tkinter UI thread.
    - Filter gages to the Bear River basin.
    - Exclude gages without discharge data or valid coordinates.
    - Display recently reporting gages and reading timestamps.
@@ -113,7 +122,7 @@ The app should provide a basin-scale map and gage-level information using live U
 
 4. **Median-flow classifications**
    - Retrieve historical daily discharge data.
-   - Reuse one historical-series request per gage in a page session and cache computed date medians in browser storage for up to seven days.
+   - Reuse one historical-series request per gage while the application is running and cache computed date medians locally for up to seven days.
    - Calculate median flow by calendar date.
    - Apply the below-normal, normal, and above-normal categories.
    - Add the marker legend and missing-data handling.
@@ -123,7 +132,7 @@ The app should provide a basin-scale map and gage-level information using live U
    - Add the spring runoff date slider.
    - Update map conditions for the selected date.
    - Add a "Use live flow" control to exit replay mode and return to current readings.
-   - Add the star toggle from the gage detail panel and persist starred gage IDs in browser storage.
+   - Add the star toggle from the gage detail panel and persist starred gage IDs locally.
 
 6. **Gage comparison**
    - Allow selection of two gages on the same river.
@@ -134,7 +143,9 @@ The app should provide a basin-scale map and gage-level information using live U
    - Verify the live gage spot checks.
    - Compare annual mean results between USGS data, Excel, and the app.
    - Test missing, stale, provisional, and unavailable data.
-   - Test desktop and mobile layouts.
+   - Test interface responsiveness during slow requests and retries, stale-result handling during runoff replay, and cache/favorite persistence across application restarts.
+   - Test that displayed data remains visible during refresh and is clearly marked stale if replacement data cannot be loaded.
+   - Test window resizing, display scaling, supported operating systems, and the documented distribution format.
 
 ## Validation
 The following are live USGS spot checks. Values may change as gages report new observations, so record the observation date and time and compare against a matching USGS snapshot.

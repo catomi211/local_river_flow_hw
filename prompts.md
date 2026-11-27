@@ -4,3 +4,53 @@
 - Asked: "Commit"
 - Changed: Initialized Git in this folder and committed the existing project files.
 - Worked: Yes.
+
+## Tkinter spec review
+- Asked: "[[PLAN]] Read and suggest changes to spec.md to describe a Python desktop app using Tkinter. Don't build anything."
+- Changed: Reviewed the spec and provided recommendations for a Tkinter desktop adaptation; did not edit the spec or build the app.
+- Worked: Yes.
+
+## Plan follow-up
+- Asked: "implement plan"
+- Changed: Delivered the agreed spec-only recommendations; did not edit the spec or build the app.
+- Worked: Yes.
+
+## Prompt logging
+- Asked: "Ensrue you are reading the AGENTS.md file and prompts.md file. You need to record eveyr prompt i give into ptompt.md file now"
+- Changed: Read AGENTS.md and prompts.md, and recorded the exact request in prompt.md.
+- Worked: Yes.
+
+## Logging response outcomes
+- Asked: "Yes, also indluce what you did in repsonse and if it worked. Follow the instructions in AGENTS.md to understand what to write into pomrpts.md"
+- Changed: Read AGENTS.md and both logs, added response/action and outcome details to prompt.md, and recorded this request here.
+- Worked: Yes.
+
+## Updating the app spec
+- Asked: "Okay implement plan on updating spec.md"
+- Changed: Updated spec.md for a Tkinter desktop app with a native map control, local caching/favorites, non-blocking requests, and desktop validation while preserving existing USGS and hydrology requirements. No app code was built.
+- Worked: Yes; reviewed the diff and confirmed no browser-only assumptions remain.
+
+## USGS rate-limit UX
+- Asked: "Explain how the rate limits on USGS might affect user experince on a local app"
+- Changed: Explained how throttling, retries, delayed refreshes, caching, and multiple app instances can affect the desktop user experience.
+- Worked: Yes.
+
+## Refresh result retention
+- Asked: "Okay does the current spec.md preserve already displaued results during refresh runs?"
+- Changed: Checked the refresh, status, threading, and cache requirements; found no explicit requirement to keep previously displayed results visible during refresh.
+- Worked: Yes; answered based on the current spec without changing it.
+
+## Spec refresh retention
+- Asked: "Add this behavior into spec.md"
+- Changed: Added requirements to retain the last successful display during refresh, mark retained data stale and show errors on refresh failure, handle first load, and test refresh retention.
+- Worked: Yes.
+
+## Stage 1 HTML review
+- Asked: "Read index.html and suggest any changes needed for build stage 1. Make those changes after gainingin confrimation from me"
+- Changed: Reviewed index.html against Stage 1 and recommended leaving the browser-only Leaflet scaffold unchanged as a reference; made no HTML or app changes after the user confirmed that choice.
+- Worked: Yes; the review and confirmation are complete.
+
+## Commit pending changes
+- Asked: "Commit"
+- Changed: Committed the reviewed spec and prompt-log updates; no index.html or application code changes were included.
+- Worked: Yes.
