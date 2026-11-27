@@ -328,23 +328,23 @@ class USGSDataService:
         if not isinstance(boundary_geometry, dict):
             raise USGSServiceError("The HUC 1601 boundary has no geometry.")
 
-        recent_gages = build_recent_gages(
-            inventory_features,
-            reading_features,
-            now=self._now(),
-            recent_window=self._recent_window,
-        )
+        now = self._now()
         historical_gages = build_recent_gages(
             inventory_features,
             reading_features,
-            now=self._now(),
+            now=now,
             recent_window=timedelta(days=36500),
         )
+        now_utc = _as_utc(now)
+        recent_gages = [
+            gage for gage in historical_gages
+            if timedelta(0) <= now_utc - gage.observed_at <= self._recent_window
+        ]
         return BasinData(
             boundary_geometry=boundary_geometry,
             gages=tuple(recent_gages),
             inventory_count=len(inventory_features),
-            retrieved_at=self._now(),
+            retrieved_at=now,
             historical_gages=tuple(historical_gages),
         )
 

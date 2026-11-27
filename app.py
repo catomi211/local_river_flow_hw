@@ -265,11 +265,12 @@ class BearRiverApp(tk.Tk):
     def _load_data(self) -> None:
         try:
             data = self._data_service.load()
+            boundary_positions = _boundary_positions(data.boundary_geometry)
         except Exception as error:
             logging.exception("Failed to refresh Bear River USGS data")
             self._events.put(("error", str(error)))
         else:
-            self._events.put(("success", data))
+            self._events.put(("success", (data, boundary_positions)))
 
     def _poll_events(self) -> None:
         if self._closing:
@@ -283,7 +284,7 @@ class BearRiverApp(tk.Tk):
                 self._refreshing = False
                 self._refresh_button.configure(state=tk.NORMAL)
             if event == "success":
-                self._apply_data(payload)
+                self._apply_data(*payload)
             elif event == "error":
                 self._show_refresh_error(str(payload))
             elif event == "daily_success":
@@ -292,19 +293,14 @@ class BearRiverApp(tk.Tk):
                 self._show_daily_history_error(*payload)
         self.after(100, self._poll_events)
 
-    def _apply_data(self, data: BasinData) -> None:
+    def _apply_data(
+        self, data: BasinData, boundary_positions: list[list[tuple[float, float]]]
+    ) -> None:
         new_layers: list[Any] = []
         new_markers: dict[str, Any] = {}
         selected_site_number = self._selected_site_number
         try:
-            boundary = shape(data.boundary_geometry).simplify(
-                0.05, preserve_topology=True
-            )
-            for polygon in _polygons(boundary):
-                positions = [
-                    (latitude, longitude)
-                    for longitude, latitude in polygon.exterior.coords
-                ]
+            for positions in boundary_positions:
                 if len(positions) >= 4:
                     new_layers.append(
                         self._map.set_polygon(
@@ -345,7 +341,7 @@ class BearRiverApp(tk.Tk):
         self._has_loaded_data = True
         self._last_successful_update = data.retrieved_at
         if selected_site_number in self._gages_by_site_number:
-            self._select_gage(selected_site_number)
+            self._select_gage(selected_site_number, force=True)
         else:
             self._clear_gage_detail(
                 "Select a gage from the list or map to view its details."
@@ -388,9 +384,11 @@ class BearRiverApp(tk.Tk):
         if selection:
             self._select_gage(selection[0])
 
-    def _select_gage(self, site_number: str) -> None:
+    def _select_gage(self, site_number: str, force: bool = False) -> None:
         gage = self._gages_by_site_number.get(site_number)
         if gage is None:
+            return
+        if site_number == self._selected_site_number and not force:
             return
 
         self._selected_site_number = site_number
@@ -798,6 +796,14 @@ def _polygons(geometry: Any) -> list[Polygon]:
     if isinstance(geometry, MultiPolygon):
         return list(geometry.geoms)
     return []
+
+
+def _boundary_positions(geometry: Any) -> list[list[tuple[float, float]]]:
+    simplified = shape(geometry).simplify(0.05, preserve_topology=True)
+    return [
+        [(latitude, longitude) for longitude, latitude in polygon.exterior.coords]
+        for polygon in _polygons(simplified)
+    ]
 
 
 def _delete_layers(layers: list[Any]) -> None:

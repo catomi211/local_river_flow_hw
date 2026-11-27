@@ -1,4 +1,4 @@
-# Request log
+﻿# Request log
 
 ## Commit
 - Asked: "Commit"
@@ -148,6 +148,21 @@
 ## Commit one-year history change
 - Asked: "commit"
 - Changed: Committed the one-year history request limit, spec update, and prompt log.
+- Worked: Yes; commit created successfully.
+
+## Tkinter compatibility question
+- Asked: "Could it be the code compatability with Tkinter?"
+- Changed: Checked the active runtime and initialized the current full app: Python 3.15.2, Tcl/Tk 9.0, tkintermapview 1.32, Matplotlib 3.11.2. Confirmed the Tk window and widgets initialize successfully; reviewed the gage selection path previously measured at about 9 ms and found its USGS history fetch is asynchronous.
+- Worked: No Tkinter initialization or compatibility failure reproduced. The whole-window freeze remains unexplained by these checks; compatibility is possible in the user's exact runtime, but is not currently the leading cause.
+
+## Efficiency and Tkinter compatibility review
+- Asked: "Lets make the code more efficent. Please read the body of the app code and make edits to make it run more efficenlty and more compatabily with Tkinter"
+- Changed: Moved Shapely boundary simplification and coordinate preparation from the Tk event thread into the existing data worker; avoided parsing the gage inventory/readings twice by deriving recent gages from the parsed historical set; and skipped duplicate selection callbacks while forcing a refresh to update the currently selected gage.
+- Worked: Code review and diff inspection completed. No automated tests were run.
+
+## Commit responsiveness changes
+- Asked: "That fixed the problem i think. commit"
+- Changed: Committed the Tk event-thread and data-processing efficiency changes and this prompt log entry.
 - Worked: Yes; commit created successfully.
 
 ## Commit Stage 6
