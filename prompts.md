@@ -115,6 +115,16 @@
 - Changed: Added a same-river comparison selector, extracted river/waterbody names from USGS inventory metadata, loaded the comparison gage's daily history asynchronously, and overlaid both one-year hydrographs with gage names and site numbers in the legend.
 - Worked: Python compilation and diff checks passed; automated tests and live comparison verification were not run. If USGS omits waterbody/river metadata, the selector is disabled rather than allowing an unverified pair.
 
+## Stage 7 validation and refinement
+- Asked: "Implement stage 7 and then report on validation and if it passes."
+- Changed: Added current-calendar-year mean daily discharge to the hydrograph status, with valid observation count, missing-day count, and an explicit partial-year estimate label. Ran the six existing unit tests, Python compilation, diff checks, a Tkinter root initialization smoke check, and read-only live USGS gage/daily-data checks.
+- Worked: Partial. All six unit tests passed; compilation, diff checks, and Tkinter initialization passed. Live USGS returned 18 recent gages and 31 historical candidates; sites 10068500 and 10109001 were present with current readings, while 10039500 was absent. Site 10068500 had 330 valid 2026 daily values and a computed mean of 488.6 ft³/s, so this is a partial-year result with 35 missing days. Full Stage 7 validation does not pass yet: the Excel/app comparison, complete-year comparison, failure-mode/UI responsiveness tests, refresh retention, and display scaling/platform/distribution checks were not completed.
+
+## Commit Stage 7
+- Asked: "commit"
+- Changed: Committed the Stage 7 annual mean display and this prompt log entry.
+- Worked: Yes; commit created successfully.
+
 ## Commit Stage 6
 - Asked: "Commit"
 - Changed: Committed the Stage 6 implementation and this prompt log entry.

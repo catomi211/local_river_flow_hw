@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import calendar
 import math
 import os
 import queue
@@ -704,10 +705,17 @@ class BearRiverApp(tk.Tk):
         quality_text = (
             f"; {', '.join(quality_summary)}" if quality_summary else ""
         )
+        current_year_records = [record for record in daily_means if record.observed_on.year == date.today().year]
+        expected_days = 366 if calendar.isleap(date.today().year) else 365
+        missing_days = max(0, expected_days - len(current_year_records))
+        annual_label = "Partial-year estimate" if missing_days else "Annual mean"
+        annual_mean = (sum(record.value for record in current_year_records) / len(current_year_records)) if current_year_records else None
+        annual_text = (f"; {annual_label} {date.today().year}: {annual_mean:.1f} {unit} from {len(current_year_records)} valid days, {missing_days} missing"
+                       if annual_mean is not None else f"; no valid daily values for {date.today().year}")
         self._chart_status.set(
             f"{len(daily_means)} daily mean observations, "
             f"{first_date.isoformat()} through {last_date.isoformat()}"
-            f"{quality_text}."
+            f"{quality_text}{annual_text}."
         )
         self._chart.draw_idle()
 
