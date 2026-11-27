@@ -27,12 +27,12 @@ The app should provide a basin-scale map and gage-level information using live U
   - The USGS stream-gage inventory from the current USGS Water Data OGC API, including site name, site number, latitude, longitude, drainage area, site type, timezone, and HUC. Filter to USGS stream locations whose HUC begins with `1601`.
   - The latest continuous discharge value and timestamp (parameter code `00060`) for each matching gage, from the current USGS Water Data OGC API.
   - A full year of historical daily mean discharge (USGS parameter code `00060`, statistic code `00003`) for a selected gage from the current USGS Water Data OGC API `daily` collection.
-  - The historical daily discharge record needed to calculate the median discharge for each calendar date.
+  - No more than one year of historical daily discharge per selected gage. Do not request older daily history to calculate date medians.
 - Use the USGS Water Data OGC API v1 `monitoring-locations` and `latest-continuous` collections and the USGS Fabric 2025 WBD HUC04 collection for boundary `1601`. Do not use the retired `waterservices.usgs.gov` endpoints.
 - Route USGS Water Data API requests through a shared request queue. Limit the app to no more than two simultaneous requests and space request starts by at least 350 milliseconds.
 - When USGS returns HTTP 429 (rate limited) or 503 (temporarily unavailable), honor `Retry-After` when provided; otherwise use exponential backoff. Retry up to four times after the initial attempt, with no more than 60 seconds of automatic retry waiting per request. If the server's requested wait exceeds that budget or retries are exhausted, stop and show an explicit error instead of treating the data as missing.
 - Read an optional USGS API key from the `USGS_API_KEY` environment variable and send it in the `X-Api-Key` request header. Never hard-code, log, or commit the key. If no key is configured, make normal requests and show explicit rate-limit errors if the service rejects them.
-- Cache each gage's historical daily series in memory for the lifetime of the running application so date medians can be derived from one history download per gage. Persist calculated date medians in a local SQLite database in the per-user application data directory for up to seven days, and reuse replay values for the same gage and date while the application is running. Expired cache entries must not be used.
+- Cache each gage's one-year daily series in memory for the lifetime of the running application. Persist any calculable date medians in a local SQLite database in the per-user application data directory for up to seven days, and reuse replay values for the same gage and date while the application is running. Expired cache entries must not be used. Do not make additional history requests to fill gaps in the one-year record.
 - If the local cache cannot be read, report the cache issue and rebuild it from live USGS data; do not present invalid cached values as current.
 - Persist favorite gage IDs in the same local database so favorites remain after the application closes and reopens. Keep this data on the user's computer; do not require an account or cloud synchronization.
 - Run network requests and retry waits outside Tkinter's main event loop. Keep the interface responsive while requests are pending, and apply results and status changes on the Tkinter UI thread. Do not access Tkinter widgets from worker threads.
@@ -62,7 +62,7 @@ The app should provide a basin-scale map and gage-level information using live U
   - **Well below normal:** current discharge is below 75% of the date median.
   - **Normal:** current discharge is at least 75% and no more than 125% of the date median.
   - **Well above normal:** current discharge is above 125% of the date median.
-- Do not calculate or display a date median when there are fewer than 10 valid historical observations for the same month and day or when required USGS observations are missing.
+- Do not calculate or display a date median when there are fewer than 10 valid historical observations for the same month and day or when required USGS observations are missing. With the one-year history limit, show classifications as unavailable when the record does not meet this minimum; do not fetch older data to create a classification.
 - Exclude missing, flagged, and invalid daily mean discharge values from median calculations. Retain and clearly identify provisional USGS values separately if they are included.
 - Round displayed discharge and median values to one decimal place in cfs. Retain more precision internally for calculations and comparisons.
 - For a selected gage and one complete year, calculate the mean annual daily discharge as the arithmetic mean of all valid daily mean discharge values within that year: mean annual discharge = sum of valid daily mean discharges / number of valid daily observations`
@@ -132,9 +132,10 @@ The app should provide a basin-scale map and gage-level information using live U
    - Run history requests outside Tkinter's event loop and ignore results for a gage that is no longer selected.
 
 4. **Median-flow classifications**
-   - Retrieve historical daily discharge data.
+   - Use only the selected gage's one-year daily discharge history; do not fetch a multi-decade record.
    - Reuse one historical-series request per gage while the application is running and cache computed date medians locally for up to seven days.
    - Calculate median flow by calendar date.
+   - When the one-year record has fewer than 10 observations for a month/day, show an unavailable classification with the observation count.
    - Apply the below-normal, normal, and above-normal categories.
    - Add the marker legend and missing-data handling.
 

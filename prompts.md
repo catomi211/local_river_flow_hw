@@ -125,6 +125,31 @@
 - Changed: Committed the Stage 7 annual mean display and this prompt log entry.
 - Worked: Yes; commit created successfully.
 
+## Startup responsiveness
+- Asked: "When I open the app it does not respond. It is taking to much computing power. Is there anything we can cut down on to make it run more smoothly. Maybe the map renderings?"
+- Changed: Measured the live Bear River boundary geometry and increased the map simplification tolerance from 0.002 to 0.01 degrees while preserving topology. On the current USGS geometry this reduces rendered exterior vertices from 30,694 raw / 962 previously simplified to 211 at the new tolerance.
+- Worked: The map geometry workload is reduced substantially and the simplification itself measured about 0.12 seconds. The app has not yet been measured on the user's machine, so responsiveness improvement is plausible but not confirmed there. The 30-year daily history fetch occurs only after selecting a gage, not during startup.
+
+## Immediate startup hang diagnosis
+- Asked: "It happens imediatly upon opening the app."
+- Changed: Found that tkintermapview pre-caches map tiles outward to radius 8 and starts 25 tile-loading workers. Replaced the map widget with an app subclass that disables speculative pre-caching and caps active tile loaders at four; it still loads visible tiles and tiles needed during map navigation.
+- Worked: Python compilation, diff checks, and an app initialize/close smoke check passed; the smoke check observed four active tile loaders. This targets the immediate map startup workload, but the user still needs to confirm responsiveness on their machine.
+
+## Continued startup and selection lag
+- Asked: "It is still very slow and does not respond after I try to select anything on the page. The map is still rendering in sigincant detail and very zoomed out for what is necessary, Fix this. Also check if the reason the data is not loading is because of USGS rate limits. Would this affect the app?"
+- Changed: Reduced boundary simplification to 0.05 degrees (about 41 exterior vertices on the live boundary), zoomed the initial map from 7 to 8, and changed tile workers so only three run; excess workers exit instead of polling. Checked USGS load and history timings live.
+- Worked: Live USGS calls succeeded without rate-limit retries: initial data load took about 1.32 seconds and a 30-year history load took about 2.54 seconds. The 30-year response contained 10,957 records. Python compilation, diff checks, and app initialization smoke passed. USGS rate limits can delay data while bounded retries wait, but these requests run off the UI thread and current timings show no rate limiting. This addresses the known map startup load; the user needs to confirm whether interaction is now responsive.
+
+## One-year history and selection delay investigation
+- Asked: "Perhaps selecting a gage causes the. It is not only the map that is unresponsive but the whole application. Change the spec to only retrieve one year of history it is not necessary to have 30 years. Make this change and investigate the coding for slecting a gage and report on if it is causing delays"
+- Changed: Updated the app to request only `P1Y` daily history and revised spec.md to prohibit fetching older history. Clarified that medians remain unavailable unless a date has at least 10 valid observations. Measured the synchronous Tk selection handler and the one-year USGS fetch.
+- Worked: The synchronous selection path took about 0.009 seconds and starts history retrieval in a background thread; the one-year USGS request took about 0.21 seconds for 365 records, with no rate-limit retry. The 30-year request is removed. The measured code path does not explain a whole-window freeze; UI rendering on the user's machine or another environment-specific issue remains possible.
+
+## Commit one-year history change
+- Asked: "commit"
+- Changed: Committed the one-year history request limit, spec update, and prompt log.
+- Worked: Yes; commit created successfully.
+
 ## Commit Stage 6
 - Asked: "Commit"
 - Changed: Committed the Stage 6 implementation and this prompt log entry.

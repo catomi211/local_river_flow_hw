@@ -7,6 +7,7 @@ import os
 import queue
 import sqlite3
 import threading
+import time
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -26,6 +27,29 @@ from usgs_data import (
     USGSDataService,
     USGSRequestQueue,
 )
+
+
+class OnDemandTileMapView(TkinterMapView):
+    """Load visible map tiles on demand without TkinterMapView's wide pre-cache sweep."""
+
+    _loader_lock = threading.Lock()
+    _active_loaders = 0
+    _maximum_active_loaders = 3
+
+    def pre_cache(self) -> None:
+        while self.running:
+            time.sleep(0.5)
+
+    def load_images_background(self) -> None:
+        with self._loader_lock:
+            if self._active_loaders >= self._maximum_active_loaders:
+                return
+            type(self)._active_loaders += 1
+        try:
+            super().load_images_background()
+        finally:
+            with self._loader_lock:
+                type(self)._active_loaders -= 1
 
 
 class BearRiverApp(tk.Tk):
@@ -103,10 +127,10 @@ class BearRiverApp(tk.Tk):
         map_frame = ttk.Frame(content)
         map_frame.rowconfigure(0, weight=1)
         map_frame.columnconfigure(0, weight=1)
-        self._map = TkinterMapView(map_frame, corner_radius=0)
+        self._map = OnDemandTileMapView(map_frame, corner_radius=0)
         self._map.grid(row=0, column=0, sticky="nsew")
         self._map.set_position(41.7, -111.5)
-        self._map.set_zoom(7)
+        self._map.set_zoom(8)
         ttk.Label(
             map_frame,
             text="Map tiles © OpenStreetMap contributors; basin boundary: USGS WBD",
@@ -274,7 +298,7 @@ class BearRiverApp(tk.Tk):
         selected_site_number = self._selected_site_number
         try:
             boundary = shape(data.boundary_geometry).simplify(
-                0.002, preserve_topology=True
+                0.05, preserve_topology=True
             )
             for polygon in _polygons(boundary):
                 positions = [
@@ -581,7 +605,7 @@ class BearRiverApp(tk.Tk):
 
     def _load_daily_history(self, site_number: str) -> None:
         try:
-            daily_means = self._data_service.load_daily_means(site_number, "P30Y")
+            daily_means = self._data_service.load_daily_means(site_number, "P1Y")
         except Exception as error:
             logging.exception(
                 "Failed to load USGS daily mean discharge for site %s",
