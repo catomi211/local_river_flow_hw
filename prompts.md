@@ -155,6 +155,41 @@
 - Changed: Checked the active runtime and initialized the current full app: Python 3.15.2, Tcl/Tk 9.0, tkintermapview 1.32, Matplotlib 3.11.2. Confirmed the Tk window and widgets initialize successfully; reviewed the gage selection path previously measured at about 9 ms and found its USGS history fetch is asynchronous.
 - Worked: No Tkinter initialization or compatibility failure reproduced. The whole-window freeze remains unexplained by these checks; compatibility is possible in the user's exact runtime, but is not currently the leading cause.
 
+## Fix comparison gage dropdown
+- Asked: "I am noticing I am unable to select a river to compare a gauge to. The dropdown menu does not work. Please fix this"
+- Changed: Found USGS supplies no river-name property for the current basin inventory, leaving all comparison choices empty. Added river-name inference for common USGS gage-name patterns, changed the dropdown to show gage names and site numbers, and added regression coverage for Bear River, Blacksmith Fork, and Logan River gages.
+- Worked: Yes; all seven unit tests pass, Python compilation passes, and `git diff --check` passes.
+
+## Remove site number labels from map
+- Asked: "Also, please remove the number labels of each site. Instead just show the icon. If a site has been starred place the star inside of the locator."
+- Changed: Removed site-number text from marker creation and selection updates. Added a cached Tk-compatible marker image that draws a star inside the locator for favorites, while retaining flow colors and a selected-site outline.
+- Worked: Yes; all seven unit tests passed, Python compilation and `git diff --check` passed, and a Tk smoke check created the 32×40 star locator image.
+
+## Five-year history and median threshold
+- Asked: "Remove the spot that says drainage area: N/A Add in date median using 3 or more valid observations. Load in 5 year worth of data lets see if it crashes the app."
+- Changed: Omitted the drainage-area line when no value is available, changed daily-history requests to P5Y, lowered the date-median minimum to three valid observations, and aligned spec.md and the URL regression check.
+- Worked: Yes; all seven unit tests passed. A live P5Y request returned 1,825 records (2021-11-28 through 2026-11-26) in 0.77 seconds, and the Tk smoke check rendered the five-year history without crashing; the chart displayed one year and the missing drainage-area field was blank. Python compilation and diff checks passed.
+
+## Expand gage detail text width
+- Asked: "Now make the title of each gage title fully visible by using the most hirozontal space. Some title get cut off alond with any text below."
+- Changed: Made the gage title, metadata, reading, median, and chart-status labels span the full detail-panel width. Their wrap length now tracks the resizable panel width so long text wraps instead of being clipped in the narrow first column.
+- Worked: Yes; Python compilation and diff checks passed, and the Tk layout smoke check confirmed the title spans both detail-panel columns.
+
+## Color gage icons during loading
+- Asked: "Also update the colors of each gage icon to show immeddiatly upon loading not just after clikcing on that gauge."
+- Changed: Apply fresh unexpired cached medians while creating the map markers, then queue history requests for visible gages on data load. Limit history fetches to two at once, prioritize selected/comparison gages, and recolor each marker as its history arrives without waiting for a click.
+- Worked: Yes; all seven unit tests passed, Python compilation and diff checks passed, and a Tk smoke check confirmed starred markers use an icon with no site-number text. Without a valid cached median, a marker stays neutral until its background history request completes.
+
+## Option A export features
+- Asked: "Now please add the features listed under option a features in spec."
+- Changed: Added a PNG export for the active two-gage comparison graph and a PNG river map export with the HUC 1601 outline, sites for the selected gage's river, site-number labels, flow colors, favorite stars, and source attribution. Clarified these output details in spec.md.
+- Worked: Yes; all seven unit tests passed, Python compilation and diff checks passed, and a Tk smoke check created both nonempty PNG exports (36,695-byte graph and 49,103-byte river map).
+
+## Commit Option A features
+- Asked: "commit"
+- Changed: Committed the pending app, spec, test, and prompt-log updates, including the map marker coloring and Option A PNG exports.
+- Worked: Yes; commit created successfully.
+
 ## Efficiency and Tkinter compatibility review
 - Asked: "Lets make the code more efficent. Please read the body of the app code and make edits to make it run more efficenlty and more compatabily with Tkinter"
 - Changed: Moved Shapely boundary simplification and coordinate preparation from the Tk event thread into the existing data worker; avoided parsing the gage inventory/readings twice by deriving recent gages from the parsed historical set; and skipped duplicate selection callbacks while forcing a refresh to update the currently selected gage.

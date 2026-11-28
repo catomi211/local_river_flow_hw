@@ -102,7 +102,7 @@ def build_request_urls() -> tuple[str, str, str]:
     )
 
 
-def build_daily_mean_url(site_number: str, period: str = "P1Y") -> str:
+def build_daily_mean_url(site_number: str, period: str = "P5Y") -> str:
     site_id = (
         site_number
         if site_number.startswith("USGS-")
@@ -348,7 +348,7 @@ class USGSDataService:
             historical_gages=tuple(historical_gages),
         )
 
-    def load_daily_means(self, site_number: str, period: str = "P1Y") -> tuple[DailyMean, ...]:
+    def load_daily_means(self, site_number: str, period: str = "P5Y") -> tuple[DailyMean, ...]:
         features = self._request_queue.submit_features(
             build_daily_mean_url(site_number, period)
         ).result()
@@ -430,10 +430,30 @@ def build_recent_gages(
                 observed_at=observed_at,
                 approval_status=str(approval_status),
                 qualifier=qualifier,
-                river_name=str(site_properties.get("waterbody_name") or site_properties.get("river_name") or site_properties.get("waterbody") or "").strip() or None,
+                river_name=(
+                    str(site_properties.get("waterbody_name") or site_properties.get("river_name") or site_properties.get("waterbody") or "").strip()
+                    or _infer_river_name(str(site_properties.get("monitoring_location_name") or ""))
+                ),
             )
         )
     return sorted(gages, key=lambda gage: gage.name.casefold())
+
+
+def _infer_river_name(site_name: str) -> str | None:
+    """Infer a stream label from common USGS gage-name suffixes when metadata omits it."""
+    tokens = site_name.upper().replace(".", "").replace(",", "").split()
+    for index, token in enumerate(tokens):
+        if token in {"RIVER", "R"} and index:
+            name_tokens = [tokens[index - 1]]
+            if index > 1 and tokens[index - 2] == "LITTLE":
+                name_tokens.insert(0, "LITTLE")
+            return " ".join(name_tokens).title() + " River"
+    for index, token in enumerate(tokens):
+        if token in {"FORK", "F"} and index:
+            return tokens[index - 1].title() + " Fork"
+        if token in {"CREEK", "CR"} and index:
+            return tokens[index - 1].title() + " Creek"
+    return None
 
 
 def parse_daily_means(features: list[dict[str, Any]]) -> tuple[DailyMean, ...]:

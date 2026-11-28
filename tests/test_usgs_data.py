@@ -85,6 +85,26 @@ def daily_feature(
 
 
 class USGSDataTests(unittest.TestCase):
+    def test_gage_names_provide_river_groups_when_usgs_metadata_omits_them(self) -> None:
+        bear = inventory_feature("USGS-bear")
+        bear["properties"]["monitoring_location_name"] = "BEAR RIVER AT PESCADERO ID"
+        fork = inventory_feature("USGS-fork")
+        fork["properties"]["monitoring_location_name"] = "BLACKSMITH F AB UPPER DAM NR HYRUM UT"
+        logan = inventory_feature("USGS-logan")
+        logan["properties"]["monitoring_location_name"] = "COM F LOGAN R AB ST D NR LOGAN UT"
+        gages = build_recent_gages(
+            [bear, fork, logan],
+            [reading_feature(site, NOW, "1") for site in
+             ("USGS-bear", "USGS-fork", "USGS-logan")],
+            now=NOW,
+        )
+        groups = {gage.site_number: gage.river_name for gage in gages}
+        self.assertEqual(groups, {
+            "bear": "Bear River",
+            "fork": "Blacksmith Fork",
+            "logan": "Logan River",
+        })
+
     def test_recent_gages_require_basin_match_and_valid_recent_readings(self) -> None:
         inventory = [
             inventory_feature("USGS-valid"),
@@ -130,7 +150,7 @@ class USGSDataTests(unittest.TestCase):
         self.assertEqual(readings_query["hydrologic_unit_code"], [HUC_PREFIX])
         self.assertEqual(boundary_query["huc4"], [HUC_PREFIX])
 
-    def test_daily_mean_url_requests_one_year_of_discharge_means(self) -> None:
+    def test_daily_mean_url_requests_five_years_of_discharge_means(self) -> None:
         url = build_daily_mean_url("10068500")
         query = parse_qs(urlsplit(url).query)
 
@@ -138,7 +158,7 @@ class USGSDataTests(unittest.TestCase):
         self.assertEqual(query["monitoring_location_id"], ["USGS-10068500"])
         self.assertEqual(query["parameter_code"], ["00060"])
         self.assertEqual(query["statistic_id"], ["00003"])
-        self.assertEqual(query["time"], ["P1Y"])
+        self.assertEqual(query["time"], ["P5Y"])
         self.assertEqual(
             parse_qs(urlsplit(build_daily_mean_url("USGS-10068500")).query)[
                 "monitoring_location_id"
