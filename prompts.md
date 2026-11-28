@@ -190,6 +190,16 @@
 - Changed: Committed the pending app, spec, test, and prompt-log updates, including the map marker coloring and Option A PNG exports.
 - Worked: Yes; commit created successfully.
 
+## README documentation
+- Asked: "Please create a README file that explain how to launch the app and the basic functions it preforms. Also explain the basic calculatyions the app does."
+- Changed: Added README.md with Python setup and launch steps, app controls and exports, USGS/cache behavior, and explanations of median-flow categories and annual mean calculations.
+- Worked: Yes; documentation was written to match the current spec and app behavior.
+
+## Commit README
+- Asked: "commit"
+- Changed: Committed README.md and this prompt log entry.
+- Worked: Yes; commit created successfully.
+
 ## Efficiency and Tkinter compatibility review
 - Asked: "Lets make the code more efficent. Please read the body of the app code and make edits to make it run more efficenlty and more compatabily with Tkinter"
 - Changed: Moved Shapely boundary simplification and coordinate preparation from the Tk event thread into the existing data worker; avoided parsing the gage inventory/readings twice by deriving recent gages from the parsed historical set; and skipped duplicate selection callbacks while forcing a refresh to update the currently selected gage.
